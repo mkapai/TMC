@@ -36,7 +36,7 @@ def get_version() -> str:
                 continue
     
     # 如果所有路径都失败，返回默认版本
-    return '1.1.0'
+    return '1.0.0'
 
 # 导出版本号
 __version__ = get_version()
