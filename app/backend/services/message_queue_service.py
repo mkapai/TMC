@@ -6,7 +6,7 @@ import uuid
 from datetime import timedelta
 from typing import Iterable, Optional
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -33,6 +33,15 @@ class MessageQueueError(RuntimeError):
 
 
 class MessageQueueService:
+    async def recover_interrupted_ingests(self) -> None:
+        async with db_manager.async_session() as db:
+            await db.execute(
+                update(QueuedMessage)
+                .where(QueuedMessage.status == "ingesting")
+                .values(status="ingest_failed", error_message="服务启动时发现未完成的附件摄取，请重试")
+            )
+            await db.commit()
+
     @staticmethod
     def content_hash(text: str) -> str:
         return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
@@ -188,6 +197,8 @@ class MessageQueueService:
             )).scalar_one_or_none()
 
             if existing:
+                if existing.status == "ingesting":
+                    return existing.id
                 if any(job.attempt_count > 0 or job.status in {"sending", "sent"} for job in existing.delivery_jobs):
                     return existing.id
                 if await self._is_content_duplicate(
@@ -286,6 +297,11 @@ class MessageQueueService:
                     queued.status = "queued" if available else "failed"
                     if not available:
                         queued.error_message = "规则没有可用的发送目标"
+            except asyncio.CancelledError:
+                queued.status = "ingest_failed"
+                queued.error_message = "Telegram 附件摄取中断，请重试"
+                await db.commit()
+                raise
             except Exception as exc:
                 queued.status = "ingest_failed"
                 queued.error_message = str(exc)

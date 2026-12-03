@@ -1,4 +1,5 @@
 """Durable cache for attachments accepted into the message queue."""
+import asyncio
 import hashlib
 import mimetypes
 import re
@@ -12,6 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import Config
 from models import MessageResource, QueuedMessage
+
+
+MEDIA_INGEST_TIMEOUT_SECONDS = 15 * 60
 
 
 class ResourceCacheError(RuntimeError):
@@ -46,6 +50,8 @@ class ResourceCacheService:
         queued_message: QueuedMessage,
         telegram_message,
         telegram_client,
+        *,
+        deadline: Optional[float] = None,
     ) -> Optional[MessageResource]:
         media = getattr(telegram_message, "media", None)
         if media is None or media.__class__.__name__ == "MessageMediaWebPage":
@@ -70,9 +76,15 @@ class ResourceCacheService:
         suffix = Path(file_name).suffix[:16]
         storage_path = message_dir / f"{token}{suffix}"
 
+        if deadline is None:
+            deadline = asyncio.get_running_loop().time() + MEDIA_INGEST_TIMEOUT_SECONDS
         actual_path = storage_path
         try:
-            downloaded = await telegram_client.download_media(telegram_message, file=str(storage_path))
+            try:
+                async with asyncio.timeout_at(deadline):
+                    downloaded = await telegram_client.download_media(telegram_message, file=str(storage_path))
+            except TimeoutError as exc:
+                raise ResourceCacheError("Telegram 附件摄取超时，请重试") from exc
             actual_path = Path(downloaded or storage_path).resolve()
             if not actual_path.exists() or message_dir not in actual_path.parents:
                 raise ResourceCacheError("Telegram 附件下载失败")
@@ -83,7 +95,7 @@ class ResourceCacheService:
             with actual_path.open("rb") as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(chunk)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             actual_path.unlink(missing_ok=True)
             try:
                 message_dir.rmdir()
@@ -111,16 +123,17 @@ class ResourceCacheService:
         telegram_messages: Iterable,
         telegram_client,
     ) -> list[MessageResource]:
+        deadline = asyncio.get_running_loop().time() + MEDIA_INGEST_TIMEOUT_SECONDS
         resources = []
         try:
             for telegram_message in telegram_messages:
                 resource = await self.cache_telegram_media(
-                    db, queued_message, telegram_message, telegram_client
+                    db, queued_message, telegram_message, telegram_client, deadline=deadline
                 )
                 if resource:
                     resources.append(resource)
             return resources
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             for resource in resources:
                 self.delete_file(resource)
                 await db.delete(resource)

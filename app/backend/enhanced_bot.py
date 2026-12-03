@@ -195,6 +195,9 @@ class EnhancedTelegramBot:
             # 初始化数据库
             await init_database()
             self.logger.info("✅ 数据库初始化完成")
+
+            from services.message_queue_service import get_message_queue_service
+            await get_message_queue_service().recover_interrupted_ingests()
             
             # 验证数据完整性并自动修复
             await self._verify_and_fix_database()

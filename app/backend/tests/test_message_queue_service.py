@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,6 +96,60 @@ async def test_media_group_uses_last_telegram_message_as_source_id(session_facto
     async with session_factory() as db:
         queued = await db.get(QueuedMessage, queued_id)
         assert queued.source_message_id == 11
+
+
+@pytest.mark.asyncio
+async def test_media_ingest_timeout_records_failure_and_cleans_album(
+    session_factory, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(Config, "RESOURCE_CACHE_DIR", str(tmp_path / "resources"))
+    monkeypatch.setattr(cache_module, "_resource_cache", ResourceCacheService())
+    monkeypatch.setattr(cache_module, "MEDIA_INGEST_TIMEOUT_SECONDS", 0.05)
+
+    class DownloadClient:
+        async def download_media(self, message, file):
+            Path(file).write_bytes(b"attachment")
+            if message.id == 72:
+                await asyncio.Event().wait()
+            return file
+
+    service = MessageQueueService()
+    rule, _ = await create_rule(session_factory)
+    messages = [telegram_message(71), telegram_message(72)]
+    for message in messages:
+        message.media = object()
+    message_id = await service.enqueue(
+        rule, messages[0], "album", DownloadClient(), media_messages=messages
+    )
+
+    async with session_factory() as db:
+        queued = await db.get(QueuedMessage, message_id)
+        assert queued.status == "ingest_failed"
+        assert "摄取超时" in queued.error_message
+        assert await db.scalar(select(func.count(MessageResource.id))) == 0
+        assert await db.scalar(select(func.count(DeliveryJob.id))) == 0
+    assert not list((tmp_path / "resources").iterdir())
+
+
+@pytest.mark.asyncio
+async def test_startup_recovery_marks_unfinished_ingests_failed(session_factory):
+    service = MessageQueueService()
+    rule, _ = await create_rule(session_factory, mode="manual")
+    interrupted_id = await service.enqueue(rule, telegram_message(73), "interrupted", None)
+    ready_id = await service.enqueue(rule, telegram_message(74), "ready", None)
+    async with session_factory() as db:
+        interrupted = await db.get(QueuedMessage, interrupted_id)
+        interrupted.status = "ingesting"
+        await db.commit()
+
+    await service.recover_interrupted_ingests()
+
+    async with session_factory() as db:
+        interrupted = await db.get(QueuedMessage, interrupted_id)
+        ready = await db.get(QueuedMessage, ready_id)
+        assert interrupted.status == "ingest_failed"
+        assert "未完成" in interrupted.error_message
+        assert ready.status == "pending_review"
 
 
 @pytest.mark.asyncio

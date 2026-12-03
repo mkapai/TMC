@@ -161,12 +161,17 @@ const MessageQueuePage: React.FC = () => {
   const [newFiles, setNewFiles] = useState<UploadFile[]>([]);
   const [form] = Form.useForm();
 
-  const listQuery = useQuery({ queryKey: ['messages', filters], queryFn: () => messagesApi.list(filters) });
+  const listQuery = useQuery({
+    queryKey: ['messages', filters],
+    queryFn: () => messagesApi.list(filters),
+    refetchInterval: query => query.state.data?.messages.some(row => row.status === 'ingesting') ? 5000 : false,
+  });
   const targetsQuery = useQuery({ queryKey: ['delivery-targets'], queryFn: deliveryTargetsApi.list });
   const detailQuery = useQuery({
     queryKey: ['message', detailId],
     queryFn: () => messagesApi.get(detailId!),
     enabled: Boolean(detailId),
+    refetchInterval: query => !editing && query.state.data?.status === 'ingesting' ? 5000 : false,
   });
 
   useEffect(() => {
