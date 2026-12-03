@@ -130,20 +130,26 @@ class ForwardRuleService:
             return rules
     
     @staticmethod
-    async def get_all_rules() -> List[ForwardRule]:
-        """获取所有规则（包括非活跃的）- 优化版"""
+    async def get_rules_page(page: int, page_size: int, search: str) -> tuple[List[ForwardRule], int]:
+        """分页查询规则和匹配总数。"""
+        filters = [ForwardRule.id > 0]
+        if search:
+            filters.append(or_(
+                ForwardRule.name.icontains(search, autoescape=True),
+                ForwardRule.source_chat_id.icontains(search, autoescape=True),
+                ForwardRule.delivery_targets.any(DeliveryTarget.name.icontains(search, autoescape=True)),
+            ))
         async for db in get_db():
-            stmt = select(ForwardRule).options(
-                joinedload(ForwardRule.keywords),
-                joinedload(ForwardRule.replace_rules),
-                joinedload(ForwardRule.delivery_targets),
-            ).order_by(ForwardRule.created_at.desc())  # 按创建时间倒序
-            
-            result = await db.execute(stmt)
-            rules = result.unique().scalars().all()
-            
-            logger.debug(f"获取到 {len(rules)} 条规则")
-            return rules
+            total = await db.scalar(select(func.count(ForwardRule.id)).where(*filters)) or 0
+            stmt = (
+                select(ForwardRule)
+                .where(*filters)
+                .options(selectinload(ForwardRule.delivery_targets))
+                .order_by(ForwardRule.created_at.desc(), ForwardRule.id.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            return list((await db.scalars(stmt)).all()), total
 
     @staticmethod
     async def get_all_active_rules() -> List[ForwardRule]:

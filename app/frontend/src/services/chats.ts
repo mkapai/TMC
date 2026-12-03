@@ -1,6 +1,6 @@
 import { api } from './api';
 import { API_ROUTES } from './api-config';
-import type { Chat, ChatsResponse } from '../types/api';
+import type { Chat, ChatsResponse, ClientInfo, PagePagination } from '../types/api';
 
 export interface ChatGroups {
   [key: string]: Chat[];
@@ -12,11 +12,34 @@ export interface RefreshChatsResponse {
   updated_count: number;
 }
 
+export interface ChatListFilters {
+  page: number;
+  page_size: number;
+  search: string;
+  clientId: string;
+  clientIds: string[];
+  chatTypes: string[];
+  visibility: string[];
+}
+
 export const chatsApi = {
   // 获取聊天列表
   getChats: async (): Promise<ChatsResponse> => {
     const response = await api.get<ChatsResponse>('/api/chats');
     return response;
+  },
+
+  list: (filters: ChatListFilters) => {
+    const params = new URLSearchParams({
+      page: String(filters.page),
+      page_size: String(filters.page_size),
+      search: filters.search,
+    });
+    if (filters.clientId) params.set('client_id', filters.clientId);
+    for (const id of filters.clientIds) params.append('client_ids', id);
+    for (const type of filters.chatTypes) params.append('chat_types', type);
+    for (const value of filters.visibility) params.append('visibility', value);
+    return api.get<{ chats: Chat[]; clients_info: ClientInfo[]; pagination: PagePagination }>(`/api/chats?${params}`);
   },
 
   // 刷新聊天列表

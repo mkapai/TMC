@@ -9,20 +9,18 @@ import type {
   ReplaceRule,
   CreateReplaceRuleDto,
 } from '../types/rule';
-// import type { PaginatedResponse } from '../types/api';
+import type { PagePagination } from '../types/api';
+
+export interface RulesPage {
+  rules: ForwardRule[];
+  pagination: PagePagination;
+}
 
 // 转发规则API
 export const rulesApi = {
   // 获取规则列表
-  list: async (): Promise<ForwardRule[]> => {
-    try {
-      const response = await api.get<{ success: boolean; rules: ForwardRule[] }>(API_ROUTES.rules.list);
-      return response.rules || [];
-    } catch (error) {
-      console.error('获取规则列表失败:', error);
-      return [];
-    }
-  },
+  list: (params: { page: number; page_size: number; search: string }) =>
+    api.get<RulesPage>(API_ROUTES.rules.list, params),
 
   // 获取单个规则
   get: async (id: number): Promise<ForwardRule> => {

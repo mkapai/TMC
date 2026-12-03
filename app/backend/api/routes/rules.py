@@ -6,7 +6,7 @@
 完整实现所有规则相关的API端点
 """
 
-from fastapi import APIRouter, Request, Body, Depends
+from fastapi import APIRouter, Request, Body, Depends, Query
 from fastapi.responses import JSONResponse
 from typing import Optional, List, Dict, Any
 from log_manager import get_logger
@@ -108,20 +108,19 @@ def _serialize_rule(rule, include_relations: bool = False):
 # ============================================================================
 
 @router.get("")
-async def list_rules():
-    """获取所有规则列表"""
+async def list_rules(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    search: str = "",
+):
+    """获取分页规则列表。"""
     try:
         from services.business_services import ForwardRuleService
-        rules = await ForwardRuleService.get_all_rules()
-        
-        # 添加调试日志
-        logger.info(f"📋 获取到 {len(rules)} 条规则")
-        
-        rules_data = [_serialize_rule(rule) for rule in rules]
-        
+        rules, total = await ForwardRuleService.get_rules_page(page, page_size, search)
         return JSONResponse(content={
             "success": True,
-            "rules": rules_data
+            "rules": [_serialize_rule(rule) for rule in rules],
+            "pagination": {"page": page, "page_size": page_size, "total": total},
         })
     except Exception as e:
         logger.error(f"获取规则失败: {e}")
@@ -753,7 +752,7 @@ async def delete_replacement(replacement_id: int):
 ✅ 所有12个端点已完成!
 
 规则CRUD (5个):
-- GET /api/rules - 获取所有规则
+- GET /api/rules - 分页获取规则
 - POST /api/rules - 创建规则
 - GET /api/rules/{rule_id} - 获取单个规则
 - PUT /api/rules/{rule_id} - 更新规则

@@ -2,7 +2,7 @@
 用户管理路由
 提供用户的CRUD操作（仅管理员可访问）
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from typing import List, Optional
@@ -61,13 +61,13 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
 
 @router.get("", response_model=UsersListResponse, summary="获取用户列表")
 async def list_users(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
     current_user: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    获取所有用户列表（仅管理员）
+    分页获取用户列表（仅管理员）
     """
     try:
         # 获取总数
@@ -76,7 +76,7 @@ async def list_users(
         total = total_result.scalar()
         
         # 获取用户列表
-        query = select(User).offset(skip).limit(limit).order_by(User.created_at.desc())
+        query = select(User).order_by(User.created_at.desc(), User.id.desc()).offset(skip).limit(limit)
         result = await db.execute(query)
         users = result.scalars().all()
         

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { 
   Card, 
@@ -39,10 +39,10 @@ import {
   CalendarOutlined,
   ExclamationCircleOutlined
 } from '@ant-design/icons';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { rulesApi } from '../../services/rules';
-import { chatsApi } from '../../services/chats';
+import type { RulesPage } from '../../services/rules';
 import type { ForwardRule } from '../../types/rule';
 // z-index问题已在 styles/components/modal.css 中解决
 
@@ -52,61 +52,25 @@ const { Search } = Input;
 const RulesList: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [searchText, setSearchText] = useState('');
+  const [filters, setFilters] = useState({ page: 1, page_size: 10, search: '' });
   const { colors } = useThemeContext();
 
   // 获取规则列表
-  const { data: rules = [], isLoading, refetch } = useQuery({
-    queryKey: ['rules'],
-    queryFn: rulesApi.list,
+  const { data, isFetching, isPlaceholderData, refetch } = useQuery({
+    queryKey: ['rules', filters],
+    queryFn: () => rulesApi.list(filters),
+    placeholderData: keepPreviousData,
   });
 
-  // 获取聊天列表
-  const { data: chatsData } = useQuery({
-    queryKey: ['chats'],
-    queryFn: chatsApi.getChats
-  });
-
-  const chats = chatsData?.chats || [];
-
-  // 根据chat_id获取聊天显示名称（优先first_name）
-  const getChatDisplayName = (chatId: string) => {
-    const chat = chats.find(chat => String(chat.id) === String(chatId));
-    
-    if (chat) {
-      return chat.title || chat.id;
-    }
-    return `聊天 ${chatId}`;
-  };
-
-  // 自动更新聊天名称
-  const fetchChatInfoMutation = useMutation({
-    mutationFn: rulesApi.fetchChatInfo,
-    onSuccess: (response: { success: boolean; message?: string }) => {
-      if (response.success) {
-        message.success('聊天名称已自动更新');
-        queryClient.invalidateQueries({ queryKey: ['rules'] });
-      }
-    },
-    onError: () => {
-      // 不显示错误消息，避免打扰用户
-    },
-  });
-
-  // 监听规则数据变化并自动更新占位符名称
-  React.useEffect(() => {
-    if (rules && rules.length > 0) {
-      // 检查是否有占位符格式的聊天名称或空名称
-      const hasPlaceholderNames = rules.some(rule => 
-        !rule.source_chat_name || rule.source_chat_name.trim() === '' || rule.source_chat_name.startsWith('聊天 ')
-      );
-
-      // 如果发现占位符名称，自动调用更新API
-      if (hasPlaceholderNames && !fetchChatInfoMutation.isPending) {
-        fetchChatInfoMutation.mutate();
+  const pagination = data?.pagination;
+  useEffect(() => {
+    if (pagination && !isPlaceholderData) {
+      const lastPage = Math.max(1, Math.ceil(pagination.total / pagination.page_size));
+      if (pagination.page > lastPage) {
+        setFilters(current => ({ ...current, page: lastPage }));
       }
     }
-  }, [rules, fetchChatInfoMutation]);
+  }, [pagination, isPlaceholderData]);
 
   // 删除规则
   const deleteMutation = useMutation({
@@ -128,18 +92,12 @@ const RulesList: React.FC = () => {
       // 取消正在进行的查询，防止覆盖乐观更新
       await queryClient.cancelQueries({ queryKey: ['rules'] });
       
-      // 获取当前数据快照
-      const previousRules = queryClient.getQueryData<ForwardRule[]>(['rules']);
-      
-      // 乐观更新：立即修改UI状态
-      if (previousRules) {
-        const updatedRules = previousRules.map(rule => 
+      queryClient.setQueriesData<RulesPage>({ queryKey: ['rules'] }, previous => previous && ({
+        ...previous,
+        rules: previous.rules.map(rule =>
           rule.id === id ? { ...rule, is_active: enabled, updated_at: new Date().toISOString() } : rule
-        );
-        queryClient.setQueryData(['rules'], updatedRules);
-      }
-      
-      return { previousRules };
+        ),
+      }));
     },
     onSuccess: () => {
       message.success('规则状态更新成功');
@@ -361,27 +319,6 @@ const RulesList: React.FC = () => {
     return false; // 阻止默认上传行为
   };
 
-  // 过滤规则
-  const filteredRules = (rules as ForwardRule[]).filter((rule: ForwardRule) => {
-    // 基本搜索过滤
-    const matchesSearch = rule.name.toLowerCase().includes(searchText.toLowerCase()) ||
-      rule.source_chat_id?.toString().includes(searchText.toLowerCase()) ||
-      rule.delivery_targets.some(target => target.name.toLowerCase().includes(searchText.toLowerCase()));
-    
-    // 确保规则有有效的ID（不应该隐藏任何有效规则）
-    const hasValidId = rule.id && rule.id > 0;
-    
-    return matchesSearch && hasValidId;
-  });
-
-  // 调试过滤结果
-  console.log('🔍 规则过滤结果:', {
-    总规则数: rules?.length || 0,
-    过滤后数量: filteredRules?.length || 0,
-    搜索文本: searchText,
-    规则详情: filteredRules?.map(r => ({ id: r.id, name: r.name, is_active: r.is_active }))
-  });
-
   const columns = [
     {
       title: '规则名称',
@@ -403,7 +340,7 @@ const RulesList: React.FC = () => {
       key: 'source_chat_id',
       width: 120,
       render: (_: number, record: ForwardRule) => {
-        const displayName = getChatDisplayName(record.source_chat_id || '');
+        const displayName = record.source_chat_name?.trim() || `聊天 ${record.source_chat_id}`;
         return (
           <Tag color="blue">
             {displayName}
@@ -707,15 +644,6 @@ const RulesList: React.FC = () => {
     },
   ];
 
-  // 调试信息
-  console.log('RulesList 渲染', { 
-    rules: rules?.length || 0, 
-    isLoading, 
-    filteredRules: filteredRules?.length || 0 
-  });
-
-  // 移除简化版本的渲染，始终显示完整的界面包括功能按钮
-
   return (
     <div style={{ padding: '24px' }}>
       <Card className="glass-card">
@@ -729,17 +657,13 @@ const RulesList: React.FC = () => {
               style={{ 
                 width: 250,
               }}
-              onChange={(e) => setSearchText(e.target.value)}
+              onSearch={search => setFilters(current => ({ ...current, search, page: 1 }))}
               prefix={<SearchOutlined />}
             />
             <Button
               icon={<ReloadOutlined />}
-              onClick={() => {
-                console.log('刷新规则列表');
-                queryClient.invalidateQueries({ queryKey: ['rules'] });
-                refetch();
-              }}
-              loading={isLoading}
+              onClick={() => refetch()}
+              loading={isFetching}
             >
               刷新
             </Button>
@@ -775,9 +699,9 @@ const RulesList: React.FC = () => {
 
         <Table
           columns={columns}
-          dataSource={filteredRules}
+          dataSource={data?.rules || []}
           rowKey="id"
-          loading={isLoading}
+          loading={isFetching}
           scroll={{ x: 1420 }}
           locale={{
             emptyText: (
@@ -789,11 +713,13 @@ const RulesList: React.FC = () => {
             )
           }}
           pagination={{
-            total: filteredRules.length,
-            pageSize: 10,
+            current: filters.page,
+            total: pagination?.total || 0,
+            pageSize: filters.page_size,
             showSizeChanger: true,
             showQuickJumper: true,
             showTotal: (total) => `共 ${total} 条规则`,
+            onChange: (page, page_size) => setFilters(current => ({ ...current, page, page_size })),
           }}
           style={{ 
             background: 'transparent',

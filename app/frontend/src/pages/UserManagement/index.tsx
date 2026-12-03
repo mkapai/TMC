@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Card, 
   Table, 
@@ -23,7 +23,7 @@ import {
   LockOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { usersApi } from '../../services/users';
 import type { User, CreateUserRequest, UpdateUserRequest } from '../../types/user';
 import dayjs from 'dayjs';
@@ -41,12 +41,24 @@ const UserManagement: React.FC = () => {
   const [resetPasswordForm] = Form.useForm();
   const queryClient = useQueryClient();
   const { user: currentUser } = useAuth();
+  const [{ page, pageSize }, setPagination] = useState({ page: 1, pageSize: 20 });
 
   // 获取用户列表
-  const { data: usersData, isLoading, refetch } = useQuery({
-    queryKey: ['users'],
-    queryFn: () => usersApi.list(),
+  const { data: usersData, isFetching, isPlaceholderData, refetch } = useQuery({
+    queryKey: ['users', page, pageSize],
+    queryFn: () => usersApi.list((page - 1) * pageSize, pageSize),
+    placeholderData: keepPreviousData,
   });
+
+  const total = usersData?.total;
+  useEffect(() => {
+    if (total !== undefined && !isPlaceholderData) {
+      const lastPage = Math.max(1, Math.ceil(total / pageSize));
+      if (page > lastPage) {
+        setPagination({ page: lastPage, pageSize });
+      }
+    }
+  }, [total, page, pageSize, isPlaceholderData]);
 
   // 创建用户
   const createUserMutation = useMutation({
@@ -292,7 +304,7 @@ const UserManagement: React.FC = () => {
             <Button
               icon={<ReloadOutlined />}
               onClick={() => refetch()}
-              loading={isLoading}
+              loading={isFetching}
             >
               刷新
             </Button>
@@ -310,8 +322,14 @@ const UserManagement: React.FC = () => {
           columns={columns}
           dataSource={usersData?.users || []}
           rowKey="id"
-          loading={isLoading}
-          pagination={false}
+          loading={isFetching}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            onChange: (page, pageSize) => setPagination({ page, pageSize }),
+          }}
         />
       </Card>
 

@@ -203,6 +203,8 @@ class TelegramClientManager:
         self.running = False
         self.connected = False
         self.user_info = None
+        self._chats_lock = threading.Lock()
+        self._chats_snapshot = None
         
         # 客户端配置
         # 机器人客户端配置
@@ -1601,22 +1603,30 @@ class TelegramClientManager:
             "thread_alive": self.thread.is_alive() if self.thread else False
         }
     
-    def get_chats_sync(self) -> List[Dict[str, Any]]:
+    def get_chats_sync(self, max_age: float = 0) -> List[Dict[str, Any]]:
         """同步获取聊天列表（线程安全）"""
-        if not self.loop or not self.running or not self.connected:
-            return []
-        
-        try:
-            # 使用 run_coroutine_threadsafe 在客户端的事件循环中执行
-            future = asyncio.run_coroutine_threadsafe(
-                self._get_chats_async(),
-                self.loop
-            )
-            # 等待结果，超时时间10秒
-            return future.result(timeout=10)
-        except Exception as e:
-            self.logger.warning(f"获取聊天列表失败: {e}")
-            return []
+        with self._chats_lock:
+            loop = self.loop
+            if not loop or not self.running or not self.connected:
+                return []
+
+            if max_age and self._chats_snapshot:
+                cached_loop, fetched_at, chats = self._chats_snapshot
+                if cached_loop is loop and time.monotonic() - fetched_at < max_age:
+                    return chats
+
+            self._chats_snapshot = None
+            try:
+                future = asyncio.run_coroutine_threadsafe(self._get_chats_async(), loop)
+                chats = future.result(timeout=10)
+            except Exception as e:
+                self.logger.warning(f"获取聊天列表失败: {e}")
+                return []
+
+            if chats is None:
+                return []
+            self._chats_snapshot = (loop, time.monotonic(), chats)
+            return chats
     
     def get_chat_title_sync(self, chat_id: str) -> str:
         """同步获取特定聊天的标题（线程安全）"""
@@ -1669,7 +1679,7 @@ class TelegramClientManager:
             self.logger.warning(f"⚠️ 无法获取聊天 {chat_id} 标题: {e}")
             return f"聊天 {chat_id}"
     
-    async def _get_chats_async(self) -> List[Dict[str, Any]]:
+    async def _get_chats_async(self) -> Optional[List[Dict[str, Any]]]:
         """在客户端事件循环中异步获取聊天列表"""
         try:
             if not self.client or not self.client.is_connected():
@@ -1746,7 +1756,7 @@ class TelegramClientManager:
             return chats
         except Exception as e:
             self.logger.error(f"获取聊天列表失败: {e}")
-            return []
+            return None
     
     async def refresh_monitored_chats(self):
         """刷新监听聊天列表（外部调用）"""

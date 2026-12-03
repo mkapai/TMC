@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Card, 
   Table, 
@@ -13,7 +13,7 @@ import {
   message,
   Select,
 } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import type { ColumnsType, TableProps } from 'antd/es/table';
 import TableEmpty from '../../components/common/TableEmpty';
 import { useThemeContext } from '../../theme';
 import { 
@@ -32,8 +32,9 @@ import {
   MessageOutlined,
 } from '@ant-design/icons';
 import { DetailModal, createChatDetailItems } from '../../components/DetailModal';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { chatsApi } from '../../services/chats';
+import type { ChatListFilters } from '../../services/chats';
 import type { Chat, ClientInfo, RefreshChatsResponse } from '../../types/api';
 
 const { Title } = Typography;
@@ -42,18 +43,36 @@ const { Search } = Input;
 const ChatsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const { colors } = useThemeContext();
-  const [searchText, setSearchText] = useState('');
-  const [selectedClient, setSelectedClient] = useState<string>('all');
+  const [filters, setFilters] = useState<ChatListFilters>({
+    page: 1,
+    page_size: 15,
+    search: '',
+    clientId: '',
+    clientIds: [],
+    chatTypes: [],
+    visibility: [],
+  });
   const [detailVisible, setDetailVisible] = useState(false);
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
 
   // 获取聊天列表
-  const { data: chatsData, isLoading, refetch } = useQuery({
-    queryKey: ['chats'],
-    queryFn: chatsApi.getChats,
+  const { data: chatsData, isFetching, isPlaceholderData, refetch } = useQuery({
+    queryKey: ['chats', filters],
+    queryFn: () => chatsApi.list(filters),
+    placeholderData: keepPreviousData,
   });
 
-  // 同步聊天列表（先刷新缓存，再获取数据）
+  const pagination = chatsData?.pagination;
+  useEffect(() => {
+    if (pagination && !isPlaceholderData) {
+      const lastPage = Math.max(1, Math.ceil(pagination.total / pagination.page_size));
+      if (pagination.page > lastPage) {
+        setFilters(current => ({ ...current, page: lastPage }));
+      }
+    }
+  }, [pagination, isPlaceholderData]);
+
+  // 同步聊天列表后重新读取当前页
   const refreshMutation = useMutation({
     mutationFn: chatsApi.refreshChats,
     onSuccess: async (response: RefreshChatsResponse) => {
@@ -61,11 +80,7 @@ const ChatsPage: React.FC = () => {
         const count = response.count || response.updated_count || 0;
         message.success(`聊天列表同步成功，共${count}个聊天`);
         
-        // 等待一小段时间确保缓存更新完成
-        setTimeout(() => {
-          queryClient.invalidateQueries({ queryKey: ['chats'] });
-          refetch();
-        }, 500);
+        await queryClient.invalidateQueries({ queryKey: ['chats'] });
       } else {
         message.error(`同步失败: ${response.message || '未知错误'}`);
       }
@@ -103,7 +118,6 @@ const ChatsPage: React.FC = () => {
       if (response.success) {
         message.success(response.message);
         queryClient.invalidateQueries({ queryKey: ['chats'] });
-        refetch();
       } else {
         message.error(`导入失败: ${response.message}`);
       }
@@ -113,22 +127,23 @@ const ChatsPage: React.FC = () => {
     },
   });
 
-  const handleSearch = (value: string) => {
-    setSearchText(value);
+  const handleTableChange: TableProps<Chat>['onChange'] = (paging, columnFilters, _sorter, extra) => {
+    if (extra.action === 'filter') {
+      setFilters(current => ({
+        ...current,
+        page: 1,
+        clientIds: columnFilters.client?.map(String) ?? [],
+        chatTypes: columnFilters.type?.map(String) ?? [],
+        visibility: columnFilters.is_private?.map(String) ?? [],
+      }));
+    } else if (extra.action === 'paginate') {
+      setFilters(current => ({
+        ...current,
+        page: paging.current ?? 1,
+        page_size: paging.pageSize ?? current.page_size,
+      }));
+    }
   };
-
-  // 过滤聊天
-  const filteredChats = (chatsData?.chats || []).filter((chat: Chat) => {
-    // 文本搜索过滤
-    const matchesSearch = chat.title?.toLowerCase().includes(searchText.toLowerCase()) ||
-      chat.username?.toLowerCase().includes(searchText.toLowerCase()) ||
-      chat.id.toString().includes(searchText);
-    
-    // 客户端过滤
-    const matchesClient = selectedClient === 'all' || chat.client_id === selectedClient;
-    
-    return matchesSearch && matchesClient;
-  });
 
   // 获取客户端图标
   const getClientIcon = (clientType: string) => {
@@ -224,7 +239,7 @@ const ChatsPage: React.FC = () => {
         { text: '超级群组', value: 'supergroup' },
         { text: '频道', value: 'channel' },
       ],
-      onFilter: (value, record: Chat) => record.type === (value as string),
+      filteredValue: filters.chatTypes,
       render: (type: string) => getChatTypeTag(type),
     },
     {
@@ -235,7 +250,7 @@ const ChatsPage: React.FC = () => {
         text: client.display_name,
         value: client.client_id
       })) || [],
-      onFilter: (value, record: Chat) => record.client_id === (value as string),
+      filteredValue: filters.clientIds,
       render: (_: unknown, record: Chat) => getClientTag(record),
     },
     {
@@ -264,28 +279,14 @@ const ChatsPage: React.FC = () => {
         { text: '私密频道', value: 'private_channel' },
         { text: '未知', value: 'unknown' },
       ],
-      onFilter: (value, record: Chat) => {
-        const isPrivateGroup = record.type === 'group' || record.type === 'supergroup';
-        const hasInviteLink = !!record.invite_link;
-        const isPublic = record.username || hasInviteLink;
-        
-        if (record.type === 'private') {
-          return value === 'private_chat';
-        } else if (record.type === 'channel') {
-          return value === (isPublic ? 'public_channel' : 'private_channel');
-        } else if (isPrivateGroup) {
-          return value === (isPublic ? 'public_group' : 'private_group');
-        }
-        
-        return value === 'unknown';
-      },
+      filteredValue: filters.visibility,
       render: (_: unknown, record: Chat) => {
         // 判断是否为私密群组
         const isPrivateGroup = record.type === 'group' || record.type === 'supergroup';
         const hasInviteLink = !!record.invite_link;
         const isPublic = record.username || hasInviteLink;
         
-        if (record.type === 'private') {
+        if (record.type === 'private' || record.type === 'user') {
           return <Tag color="blue" icon={<LockOutlined />}>私聊</Tag>;
         } else if (record.type === 'channel') {
           return isPublic ? 
@@ -331,12 +332,12 @@ const ChatsPage: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
             <Space>
             <Select
-              value={selectedClient}
-              onChange={setSelectedClient}
+              value={filters.clientId}
+              onChange={clientId => setFilters(current => ({ ...current, clientId, page: 1 }))}
               style={{ width: 200 }}
               placeholder="选择客户端"
             >
-              <Select.Option value="all">全部客户端</Select.Option>
+              <Select.Option value="">全部客户端</Select.Option>
               {chatsData?.clients_info?.map((client: ClientInfo) => (
                 <Select.Option key={client.client_id} value={client.client_id}>
                   {getClientIcon(client.client_type)} {client.display_name} ({client.chat_count})
@@ -347,7 +348,7 @@ const ChatsPage: React.FC = () => {
               placeholder="搜索聊天..."
               allowClear
               style={{ width: 250 }}
-              onChange={(e) => handleSearch(e.target.value)}
+              onSearch={search => setFilters(current => ({ ...current, search, page: 1 }))}
               prefix={<SearchOutlined />}
             />
             <Button
@@ -356,7 +357,7 @@ const ChatsPage: React.FC = () => {
                 console.log('手动刷新聊天列表');
                 refetch();
               }}
-              loading={isLoading}
+              loading={isFetching}
             >
               刷新
             </Button>
@@ -375,13 +376,8 @@ const ChatsPage: React.FC = () => {
         <div style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between' }}>
           <Space>
             <span style={{ color: colors.textSecondary }}>
-              共找到 {filteredChats.length} 个聊天
+              共找到 {pagination?.total || 0} 个聊天
             </span>
-            {chatsData?.last_updated && (
-              <span style={{ color: colors.textTertiary }}>
-                最后更新: {new Date(chatsData.last_updated).toLocaleString()}
-              </span>
-            )}
           </Space>
           <Space>
             <Upload
@@ -413,9 +409,10 @@ const ChatsPage: React.FC = () => {
 
         <Table
           columns={columns}
-          dataSource={filteredChats}
-          rowKey="id"
-          loading={isLoading}
+          dataSource={chatsData?.chats || []}
+          rowKey={chat => `${chat.client_id}:${chat.id}`}
+          loading={isFetching}
+          onChange={handleTableChange}
           locale={{
             emptyText: (
               <TableEmpty 
@@ -426,8 +423,9 @@ const ChatsPage: React.FC = () => {
             )
           }}
           pagination={{
-            total: filteredChats.length,
-            pageSize: 15,
+            current: filters.page,
+            total: pagination?.total || 0,
+            pageSize: filters.page_size,
             showSizeChanger: true,
             showQuickJumper: true,
             showTotal: (total) => `共 ${total} 个聊天`,

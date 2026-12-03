@@ -15,6 +15,12 @@ export interface PaginatedResponse<T> {
   totalPages: number;
 }
 
+export interface PagePagination {
+  page: number;
+  page_size: number;
+  total: number;
+}
+
 // 聊天类型
 export interface Chat {
   id: string;
