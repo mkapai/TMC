@@ -7,7 +7,7 @@ from string import Template
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,8 +27,11 @@ public = APIRouter()
 template = Template((Path(__file__).with_name("category_preview.html")).read_text(encoding="utf8"))
 
 
-class CategoryName(BaseModel):
+class CategorySettings(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)
+    display_name: str | None = Field(default=None, max_length=100)
+    avatar_url: HttpUrl | None = None
 
 
 class Membership(BaseModel):
@@ -37,7 +40,8 @@ class Membership(BaseModel):
 
 def serialize(category):
     path = f"/public/categories/{category.share_token}" if category.share_token else None
-    return {"id": category.id, "name": category.name,
+    return {"id": category.id, "name": category.name, "display_name": category.display_name,
+            "avatar_url": category.avatar_url,
             "url": f"{Config.PUBLIC_BASE_URL or ''}{path}" if path else None}
 
 
@@ -47,12 +51,10 @@ async def categories(db: AsyncSession = Depends(get_db)):
     return [serialize(category) for category in rows]
 
 
-@router.post("")
-async def create_category(payload: CategoryName, db: AsyncSession = Depends(get_db)):
-    name = payload.name.strip()
-    if not name:
-        raise HTTPException(400, "分类名称不能为空")
-    category = MessageCategory(name=name)
+async def save_category(category: MessageCategory, payload: CategorySettings, db: AsyncSession):
+    category.name = payload.name
+    category.display_name = payload.display_name or None
+    category.avatar_url = str(payload.avatar_url) if payload.avatar_url else None
     db.add(category)
     try:
         await db.commit()
@@ -60,6 +62,19 @@ async def create_category(payload: CategoryName, db: AsyncSession = Depends(get_
         await db.rollback()
         raise HTTPException(409, "分类已存在") from exc
     return serialize(category)
+
+
+@router.post("")
+async def create_category(payload: CategorySettings, db: AsyncSession = Depends(get_db)):
+    return await save_category(MessageCategory(), payload, db)
+
+
+@router.put("/{category_id}")
+async def edit_category(category_id: int, payload: CategorySettings, db: AsyncSession = Depends(get_db)):
+    category = await db.get(MessageCategory, category_id)
+    if not category:
+        raise HTTPException(404, "分类不存在")
+    return await save_category(category, payload, db)
 
 
 @router.put("/messages/{message_id}")
@@ -122,7 +137,7 @@ def render_text(text):
     return html.unparse(plain, entities)
 
 
-def render_post(msg, category_name, base):
+def render_post(msg, category_name, avatar, base):
     tiles = []
     for item in msg.resources:
         url = f"{base}/media/{item.id}"
@@ -136,7 +151,7 @@ def render_post(msg, category_name, base):
             tiles.append(f'<a class="document" href="{url}">{name}</a>')
     media = f'<div class="album n{len(tiles)}">{"".join(tiles)}</div>' if tiles else ""
     stamp = msg.source_created_at or msg.created_at
-    return (f'<article id="post-{msg.id}"><span class="avatar">{escape(category_name[0])}</span>'
+    return (f'<article id="post-{msg.id}">{avatar}'
             f'<section><strong>{escape(category_name)}</strong>{media}'
             f'<div class="caption">{render_text(msg.processed_text)}</div>'
             f'<footer><a href="{base}?before={msg.id + 1}#post-{msg.id}">'
@@ -161,8 +176,12 @@ async def preview(token: str, before: int | None = Query(None, gt=0), db: AsyncS
                                  .order_by(QueuedMessage.id.desc()).limit(31)))
     base = f"/public/categories/{category.share_token}"
     older = f'<a class="older" href="{base}?before={rows[29].id}">查看更早消息</a>' if len(rows) > 30 else ""
-    posts = "".join(render_post(row, category.name, base) for row in reversed(rows[:30]))
-    page = template.substitute(name=escape(category.name), initial=escape(category.name[0]), base=base,
+    name = category.display_name or category.name
+    avatar = f'<span class="avatar">{escape(name[0])}</span>'
+    if category.avatar_url:
+        avatar = f'<img class="avatar" src="{escape(category.avatar_url)}" alt="">'
+    posts = "".join(render_post(row, name, avatar, base) for row in reversed(rows[:30]))
+    page = template.substitute(name=escape(name), avatar=avatar, base=base,
                                older=older, posts=posts or '<p class="empty">暂无消息</p>')
     return HTMLResponse(page, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 

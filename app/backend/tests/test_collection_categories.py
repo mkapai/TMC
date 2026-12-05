@@ -75,6 +75,17 @@ async def test_shared_membership_and_attachment_access(session_factory, tmp_path
         media_url = f"{url}/media/{resource_id}"
         page = (await client.get(url)).text
         assert "&lt;script&gt;" in page and "<strong>Hello</strong>" in page and media_url in page
+        assert '<span class="avatar">N</span>' in page
+        profile = {"name": "News", "display_name": "每日 & 速报", "avatar_url": "https://example.org/avatar.png"}
+        updated = await client.put(f"/api/categories/{first['id']}", json=profile)
+        assert updated.json()["url"] == url
+        assert updated.json() in (await client.get("/api/categories")).json()
+        page = (await client.get(url)).text
+        assert "<title>每日 &amp; 速报</title>" in page and "<strong>每日 &amp; 速报</strong>" in page
+        assert page.count('src="https://example.org/avatar.png"') == 2
+        cleared = await client.put(f"/api/categories/{first['id']}", json={"name": "News"})
+        assert cleared.json()["avatar_url"] is None
+        assert "<title>News</title>" in (await client.get(url)).text
         assert (await client.get(media_url)).content == b"photo"
         await client.put(memberships, json={"category_ids": [second["id"]]})
         assert (await client.get(media_url)).status_code == 404

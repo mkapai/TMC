@@ -367,6 +367,8 @@ class MessageCategory(Base):
 
     id = Column(Integer, primary_key=True)
     name = Column(String(100), nullable=False, unique=True)
+    display_name = Column(String(100))
+    avatar_url = Column(String(2048))
     share_token = Column(String(64), unique=True, nullable=True)
 
 

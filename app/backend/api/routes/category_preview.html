@@ -12,6 +12,8 @@ header { background: #ffffffef; position: sticky; top: 0; z-index: 1; box-shadow
 .bar { display: flex; gap: 12px; align-items: center; font-weight: 650; text-decoration: none; color: inherit }
 .avatar { display: grid; place-items: center; flex: 0 0 38px; height: 38px; color: white; font-size: 19px; font-weight: 600; background: linear-gradient(135deg,#68bbdc,#2985b6); border-radius: 50% }
 article { display: flex; align-items: flex-end; gap: 9px; margin: 14px 0; scroll-margin-top: 80px }
+.avatar { width: 38px; object-fit: cover }
+.bar, section > strong { overflow-wrap: anywhere }
 section { position: relative; min-width: 0; max-width: min(calc(100% - 48px), 515px); padding: 9px 13px 6px; background: white; border-radius: 14px 14px 14px 3px; box-shadow: 0 1px 3px #344c4226 }
 section:before { content: ""; position: absolute; left: -7px; bottom: 0; border-right: 9px solid white; border-top: 9px solid transparent }
 section > strong, a { color: #2484ae }
@@ -30,5 +32,5 @@ footer a { color: #788793; text-decoration: none }
 .older, .empty { display: table; margin: 10px auto; padding: 5px 14px; border-radius: 18px; background: #496f60c9; color: white; font-size: 14px; text-decoration: none }
 @media (max-width: 520px) { main { padding: 8px } article { gap: 5px } article .avatar { flex-basis: 30px; height: 30px; font-size: 15px } section { max-width: calc(100% - 36px) } }
 </style></head>
-<body><header><a class="bar" href="$base"><span class="avatar">$initial</span>$name</a></header>
+<body><header><a class="bar" href="$base">$avatar$name</a></header>
 <main>$older$posts</main></body></html>
