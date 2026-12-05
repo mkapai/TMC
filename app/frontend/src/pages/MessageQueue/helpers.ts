@@ -9,9 +9,8 @@ export const isMessageEditable = (message?: QueuedMessage): boolean => Boolean(
 
 export const messageTargetOptions = (
   targets: DeliveryTarget[],
-  availableTargetIds: number[],
 ) => targets
-  .filter(target => target.is_active && availableTargetIds.includes(target.id))
+  .filter(target => target.is_active)
   .map(target => ({ value: target.id, label: `${target.name} (${target.target_type})` }));
 
 export const mediaPreviewKind = (resource: MessageResource): 'image' | 'video' | undefined => {

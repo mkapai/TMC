@@ -22,13 +22,14 @@ describe('message review helpers', () => {
     expect(isMessageEditable({ ...baseMessage, status: 'sent' })).toBe(false);
   });
 
-  it('offers only active targets bound to the message rule', () => {
+  it('offers all active targets across rules', () => {
     const targets = [
       { id: 1, name: 'Telegram', target_type: 'telegram', is_active: true },
       { id: 2, name: 'Webhook', target_type: 'webhook', is_active: true },
       { id: 3, name: 'Disabled', target_type: 'webhook', is_active: false },
     ] as DeliveryTarget[];
-    expect(messageTargetOptions(targets, [2, 3])).toEqual([
+    expect(messageTargetOptions(targets)).toEqual([
+      { value: 1, label: 'Telegram (telegram)' },
       { value: 2, label: 'Webhook (webhook)' },
     ]);
   });

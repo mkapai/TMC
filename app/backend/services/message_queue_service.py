@@ -15,7 +15,7 @@ from models import DeliveryJob, DeliveryTarget, ForwardRule, QueuedMessage, get_
 from services.resource_cache_service import get_resource_cache
 
 
-EDITABLE_STATUSES = {"ingesting", "pending_review", "queued", "rejected"}
+EDITABLE_STATUSES = {"pending_review", "sent", "partially_sent", "failed", "rejected", "ingest_failed"}
 MAX_MEDIA_ATTACHMENTS = 9
 MEDIA_EXTENSIONS = {"jpg", "jpeg", "png", "gif", "webp", "bmp", "mp4", "webm", "mov", "m4v", "ogv"}
 
@@ -174,6 +174,7 @@ class MessageQueueService:
         processed_text: str,
         telegram_client,
         media_messages: Optional[Iterable] = None,
+        is_edited: bool = False,
     ) -> Optional[int]:
         original_text = getattr(message, "text", None) or getattr(message, "message", None) or ""
         content_hash = self.content_hash(processed_text)
@@ -182,8 +183,6 @@ class MessageQueueService:
         source_message_id = max(
             int(getattr(media_message, "id", message.id)) for media_message in media_messages
         )
-        target_ids = [target.id for target in rule.delivery_targets if target.is_active and not target.is_deleted]
-
         async with db_manager.async_session() as db:
             existing = (await db.execute(
                 select(QueuedMessage)
@@ -197,7 +196,7 @@ class MessageQueueService:
             )).scalar_one_or_none()
 
             if existing:
-                if existing.status == "ingesting":
+                if not is_edited or existing.status in {"ingesting", "queued", "sending"}:
                     return existing.id
                 if any(job.attempt_count > 0 or job.status in {"sending", "sent"} for job in existing.delivery_jobs):
                     return existing.id
@@ -222,8 +221,6 @@ class MessageQueueService:
                 existing.processed_text = processed_text
                 existing.content_hash = content_hash
                 existing.media_fingerprint = media_fingerprint
-                existing.selected_target_ids = json.dumps(target_ids)
-                existing.delivery_mode = rule.delivery_mode or "auto"
                 existing.source_edited_at = get_local_now()
                 existing.updated_at = get_local_now()
                 if existing.status == "ingest_failed":
@@ -237,15 +234,8 @@ class MessageQueueService:
                         existing.error_message = str(exc)
                         await db.commit()
                         return existing.id
-                if existing.delivery_mode == "manual":
-                    for job in existing.delivery_jobs:
-                        if job.status in {"pending", "retry_wait"}:
-                            job.status = "cancelled"
-                    existing.status = "pending_review"
-                else:
-                    available = await self._create_jobs(db, existing, target_ids, rule.forward_delay)
-                    existing.status = "queued" if available else "failed"
-                    existing.error_message = None if existing.status == "queued" else "规则没有可用的发送目标"
+                existing.status = "pending_review"
+                existing.error_message = None
                 await db.commit()
                 return existing.id
 
@@ -274,8 +264,8 @@ class MessageQueueService:
                 message_type=self.message_type(message),
                 content_hash=content_hash,
                 media_fingerprint=media_fingerprint,
-                delivery_mode=rule.delivery_mode or "auto",
-                selected_target_ids=json.dumps(target_ids),
+                delivery_mode="manual",
+                selected_target_ids="[]",
                 status="ingesting",
                 source_created_at=getattr(message, "date", None),
             )
@@ -290,13 +280,7 @@ class MessageQueueService:
                 await get_resource_cache().cache_telegram_media_group(
                     db, queued, media_messages, telegram_client
                 )
-                if queued.delivery_mode == "manual":
-                    queued.status = "pending_review"
-                else:
-                    available = await self._create_jobs(db, queued, target_ids, rule.forward_delay)
-                    queued.status = "queued" if available else "failed"
-                    if not available:
-                        queued.error_message = "规则没有可用的发送目标"
+                queued.status = "pending_review"
             except asyncio.CancelledError:
                 queued.status = "ingest_failed"
                 queued.error_message = "Telegram 附件摄取中断，请重试"
@@ -311,23 +295,11 @@ class MessageQueueService:
 
     async def retry_ingest(self, message_id: int) -> int:
         async with db_manager.async_session() as db:
-            queued = (await db.execute(
-                select(QueuedMessage)
-                .where(QueuedMessage.id == message_id)
-                .options(
-                    selectinload(QueuedMessage.rule).selectinload(ForwardRule.delivery_targets),
-                )
-            )).scalar_one_or_none()
-            if not queued:
-                raise MessageQueueError("消息不存在")
-            if queued.status != "ingest_failed":
-                raise MessageQueueError("当前消息不需要重新摄取")
-            if not queued.rule:
-                raise MessageQueueError("原规则已删除，无法重新摄取")
-            rule = queued.rule
+            queued = await db.get(QueuedMessage, message_id)
+            if not queued or queued.status != "ingest_failed":
+                raise MessageQueueError("消息不存在或无需重试")
             source_chat_id = queued.source_chat_id
             source_message_id = queued.source_message_id
-            processed_text = queued.processed_text or ""
             client_id = queued.client_id
 
         from telegram_client_manager import multi_client_manager
@@ -346,28 +318,31 @@ class MessageQueueService:
             if not telegram_message:
                 raise MessageQueueError("Telegram 源消息不存在或不可访问")
             media_messages = await self.media_group(wrapper.client, chat_id, telegram_message)
-            primary = next(
-                (
-                    message for message in media_messages
-                    if getattr(message, "text", None) or getattr(message, "message", None)
-                ),
-                media_messages[0],
-            )
-            result = await self.enqueue(
-                rule,
-                primary,
-                processed_text,
-                wrapper.client,
-                media_messages=media_messages,
-            )
-            if result is None:
-                raise MessageQueueError("消息重新摄取失败")
-            return result
+            async with db_manager.async_session() as db:
+                claimed = await db.execute(update(QueuedMessage).where(
+                    QueuedMessage.id == message_id, QueuedMessage.status == "ingest_failed"
+                ).values(status="ingesting"))
+                if not claimed.rowcount:
+                    raise MessageQueueError("消息已删除或已在重试")
+                queued = await db.get(QueuedMessage, message_id)
+                try:
+                    await get_resource_cache().cache_telegram_media_group(
+                        db, queued, media_messages, wrapper.client
+                    )
+                except Exception as exc:
+                    queued.status = "ingest_failed"
+                    queued.error_message = str(exc)
+                    await db.commit()
+                    raise MessageQueueError(str(exc)) from exc
+                queued.status = "pending_review"
+                queued.error_message = None
+                await db.commit()
+                return message_id
 
-        if asyncio.get_running_loop() is wrapper.loop:
-            return await fetch_and_enqueue()
-        future = asyncio.run_coroutine_threadsafe(fetch_and_enqueue(), wrapper.loop)
         try:
+            if asyncio.get_running_loop() is wrapper.loop:
+                return await fetch_and_enqueue()
+            future = asyncio.run_coroutine_threadsafe(fetch_and_enqueue(), wrapper.loop)
             return await asyncio.wrap_future(future)
         except MessageQueueError:
             raise
@@ -425,29 +400,27 @@ class MessageQueueService:
                 .options(
                     selectinload(QueuedMessage.resources),
                     selectinload(QueuedMessage.delivery_jobs),
-                    selectinload(QueuedMessage.rule).selectinload(ForwardRule.delivery_targets),
                 )
             )).scalar_one_or_none()
             if not message:
                 raise MessageQueueError("消息不存在")
             if message.status not in EDITABLE_STATUSES or any(
-                job.attempt_count > 0 or job.status in {"sending", "sent"}
+                job.status in {"pending", "sending", "retry_wait"}
                 for job in message.delivery_jobs
             ):
                 raise MessageQueueError("消息已经开始投递，不能再编辑")
             selected = sorted({int(value) for value in target_ids})
-            if not selected:
+            if push and message.status == "ingest_failed":
+                raise MessageQueueError("请先重试附件下载")
+            if push and not selected:
                 raise MessageQueueError("至少选择一个发送目标")
-            if message.rule:
-                allowed_ids = {
-                    target.id
-                    for target in message.rule.delivery_targets
-                    if target.is_active and not target.is_deleted
-                }
-            else:
-                allowed_ids = set(json.loads(message.selected_target_ids or "[]"))
-            if not set(selected).issubset(allowed_ids):
-                raise MessageQueueError("发送目标不属于当前规则或已停用")
+            if selected:
+                active_ids = set(await db.scalars(select(DeliveryTarget.id).where(
+                    DeliveryTarget.id.in_(selected), DeliveryTarget.is_active.is_(True),
+                    DeliveryTarget.is_deleted.is_(False),
+                )))
+                if active_ids != set(selected):
+                    raise MessageQueueError("发送目标不存在或已停用")
 
             remove_ids = {int(value) for value in (remove_resource_ids or [])}
             resources_by_id = {resource.id: resource for resource in message.resources}
@@ -466,26 +439,14 @@ class MessageQueueService:
                 )
                 for upload in upload_files
             )
-            if media_count > MAX_MEDIA_ATTACHMENTS:
+            if upload_files and media_count > MAX_MEDIA_ATTACHMENTS:
                 raise MessageQueueError("一条消息最多包含9个图片或视频附件")
 
-            for job in message.delivery_jobs:
-                if job.target_id not in selected and job.status in {"pending", "retry_wait"}:
-                    job.status = "cancelled"
-                    job.next_retry_at = None
-
             if push:
-                if message.status == "ingesting":
-                    raise MessageQueueError("消息附件仍在摄取，暂时不能推送")
-                available = await self._create_jobs(db, message, selected)
-                if not available:
-                    raise MessageQueueError("没有可用的发送目标")
+                if not await self._create_jobs(db, message, selected):
+                    raise MessageQueueError("所选目标已接收过此消息或已有投递记录")
                 message.status = "queued"
                 message.error_message = None
-            elif message.delivery_mode == "auto" and message.status == "queued":
-                available = await self._create_jobs(db, message, selected)
-                if not available:
-                    raise MessageQueueError("没有可用的发送目标")
 
             message.processed_text = text
             message.content_hash = self.content_hash(text)
@@ -579,7 +540,7 @@ class MessageQueueService:
                 raise MessageQueueError("附件摄取失败，请使用摄取重试")
             count = 0
             for job in message.delivery_jobs:
-                if job.status in {"failed", "cancelled"}:
+                if job.status == "failed":
                     job.status = "pending"
                     job.attempt_count = 0
                     job.next_retry_at = None

@@ -107,7 +107,7 @@ const ReplacementsPage: React.FC = () => {
     form.resetFields();
     form.setFieldsValue({
       priority: 1,
-      is_regex: false,
+      is_regex: true,
       is_active: true,
     });
     setIsModalVisible(true);
@@ -336,8 +336,7 @@ const ReplacementsPage: React.FC = () => {
           <Form.Item
             label="替换内容"
             name="replacement"
-            rules={[{ required: true, message: '请输入替换内容' }]}
-            tooltip="匹配到的内容将被替换为此内容。如果使用正则表达式，可以使用 $1, $2 等引用捕获组"
+            tooltip="匹配到的内容将被替换为此内容。留空可删除匹配内容，使用 \1、\2 引用捕获组"
           >
             <TextArea 
               placeholder="输入替换后的内容"

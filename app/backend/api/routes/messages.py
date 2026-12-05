@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from database import get_db
-from models import DeliveryJob, ForwardRule, MessageResource, QueuedMessage, get_local_now
+from models import DeliveryJob, MessageCategory, MessageResource, QueuedMessage, get_local_now
 from services.message_queue_service import EDITABLE_STATUSES, MessageQueueError, get_message_queue_service
 from services.resource_cache_service import ResourceCacheError, get_resource_cache
 
@@ -52,14 +52,10 @@ def _serialize(message: QueuedMessage, include_detail: bool = False) -> dict:
         "message_type": "album" if len(message.resources) > 1 else message.message_type,
         "delivery_mode": message.delivery_mode,
         "selected_target_ids": json.loads(message.selected_target_ids or "[]"),
-        "available_target_ids": [
-            target.id
-            for target in message.rule.delivery_targets
-            if target.is_active and not target.is_deleted
-        ] if message.rule else json.loads(message.selected_target_ids or "[]"),
+        "categories": [{"id": c.id, "name": c.name} for c in message.categories],
         "status": message.status,
         "editable": message.status in EDITABLE_STATUSES and not any(
-            job.attempt_count > 0 or job.status in {"sending", "sent"}
+            job.status in {"pending", "sending", "retry_wait"}
             for job in message.delivery_jobs
         ),
         "error_message": message.error_message,
@@ -108,7 +104,7 @@ def _options():
     return (
         selectinload(QueuedMessage.resources),
         selectinload(QueuedMessage.delivery_jobs).joinedload(DeliveryJob.target),
-        selectinload(QueuedMessage.rule).selectinload(ForwardRule.delivery_targets),
+        selectinload(QueuedMessage.categories),
     )
 
 
@@ -117,6 +113,8 @@ async def list_messages(
     status: Optional[str] = None,
     rule_id: Optional[int] = None,
     source_chat_id: Optional[str] = None,
+    client_id: Optional[str] = None,
+    category_id: Optional[int] = None,
     message_type: Optional[str] = None,
     search: Optional[str] = None,
     start_date: Optional[datetime] = None,
@@ -126,6 +124,10 @@ async def list_messages(
     db: AsyncSession = Depends(get_db),
 ):
     filters = []
+    if category_id:
+        filters.append(QueuedMessage.categories.any(MessageCategory.id == category_id))
+    if client_id:
+        filters.append(QueuedMessage.client_id == client_id)
     if status:
         filters.append(QueuedMessage.status == status)
     if rule_id:
@@ -152,6 +154,8 @@ async def list_messages(
             QueuedMessage.original_text.ilike(value),
             QueuedMessage.source_chat_name.ilike(value),
             QueuedMessage.sender_username.ilike(value),
+            QueuedMessage.sender_name.ilike(value),
+            QueuedMessage.source_chat_id.ilike(value),
         ))
 
     total = await db.scalar(select(func.count(QueuedMessage.id)).where(*filters)) or 0
@@ -168,6 +172,14 @@ async def list_messages(
         "messages": [_serialize(message) for message in messages],
         "pagination": {"page": page, "page_size": page_size, "total": total},
     }
+
+
+@router.get("/sources")
+async def list_sources(db: AsyncSession = Depends(get_db)):
+    rows = await db.execute(select(
+        QueuedMessage.client_id, QueuedMessage.source_chat_id, func.max(QueuedMessage.source_chat_name)
+    ).group_by(QueuedMessage.client_id, QueuedMessage.source_chat_id).order_by(QueuedMessage.client_id))
+    return {"sources": [{"client_id": client, "id": chat, "name": name or chat} for client, chat, name in rows]}
 
 
 @router.get("/stats")

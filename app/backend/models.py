@@ -62,7 +62,7 @@ class ForwardRule(Base):
     # 客户端选择
     client_id = Column(String(50), default='main_user', comment='使用的客户端ID')
     client_type = Column(String(20), default='user', comment='客户端类型: user/bot')
-    delivery_mode = Column(String(20), default='auto', nullable=False, comment='投递模式: auto/manual')
+    delivery_mode = Column(String(20), default='manual', nullable=False, comment='投递模式: auto/manual')
     
     # 消息类型支持
     enable_text = Column(Boolean, default=True, comment='是否转发文本消息')
@@ -278,6 +278,8 @@ class DatabaseHelper:
             'delivery_targets',
             'rule_delivery_targets',
             'queued_messages',
+            'message_categories',
+            'message_category_members',
             'message_resources',
             'delivery_jobs',
         ]
@@ -338,6 +340,21 @@ class DeliveryTarget(Base):
     delivery_jobs = relationship("DeliveryJob", back_populates="target")
 
 
+message_category_members = Table(
+    "message_category_members", Base.metadata,
+    Column("category_id", Integer, ForeignKey("message_categories.id", ondelete="CASCADE"), primary_key=True),
+    Column("message_id", Integer, ForeignKey("queued_messages.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+
+class MessageCategory(Base):
+    __tablename__ = "message_categories"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(100), nullable=False, unique=True)
+    share_token = Column(String(64), unique=True, nullable=True)
+
+
 class QueuedMessage(Base):
     """A Telegram message accepted by a forwarding rule."""
     __tablename__ = 'queued_messages'
@@ -363,7 +380,7 @@ class QueuedMessage(Base):
     message_type = Column(String(50), nullable=False, default='text')
     content_hash = Column(String(64), nullable=True, index=True)
     media_fingerprint = Column(String(128), nullable=True, index=True)
-    delivery_mode = Column(String(20), nullable=False, default='auto')
+    delivery_mode = Column(String(20), nullable=False, default='manual')
     selected_target_ids = Column(Text, nullable=True)
     status = Column(String(30), nullable=False, default='ingesting', index=True)
     error_message = Column(Text, nullable=True)
@@ -373,8 +390,10 @@ class QueuedMessage(Base):
     updated_at = Column(DateTime, default=get_local_now, onupdate=get_local_now, nullable=False)
 
     rule = relationship("ForwardRule", back_populates="queued_messages")
+    categories = relationship("MessageCategory", secondary=message_category_members, order_by=MessageCategory.id)
     resources = relationship(
         "MessageResource",
+        order_by="MessageResource.id",
         back_populates="message",
         cascade="all, delete-orphan",
     )

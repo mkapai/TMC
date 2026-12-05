@@ -68,7 +68,8 @@ class ForwardRuleService:
                     logger.warning(f"⚠️ 创建规则时时间字段 {time_field} 格式无效: {time_value}, 错误: {e}")
                     kwargs.pop(time_field, None)
         
-        destination_ids = kwargs.pop('destination_ids', [])
+        kwargs.pop('destination_ids', None)
+        kwargs['delivery_mode'] = 'manual'
         async for db in get_db():
             rule = ForwardRule(
                 name=name,
@@ -76,17 +77,6 @@ class ForwardRuleService:
                 source_chat_name=source_chat_name,
                 **kwargs
             )
-            if destination_ids:
-                rule.delivery_targets = list((await db.scalars(
-                    select(DeliveryTarget).where(
-                        DeliveryTarget.id.in_(destination_ids),
-                        DeliveryTarget.is_active.is_(True),
-                        DeliveryTarget.is_deleted.is_(False),
-                    )
-                )).all())
-            if not rule.delivery_targets:
-                raise ValueError("至少选择一个可用的发送目标")
-            
             db.add(rule)
             await db.commit()
             await db.refresh(rule, attribute_names=["delivery_targets"])
@@ -137,7 +127,7 @@ class ForwardRuleService:
             filters.append(or_(
                 ForwardRule.name.icontains(search, autoescape=True),
                 ForwardRule.source_chat_id.icontains(search, autoescape=True),
-                ForwardRule.delivery_targets.any(DeliveryTarget.name.icontains(search, autoescape=True)),
+                ForwardRule.source_chat_name.icontains(search, autoescape=True),
             ))
         async for db in get_db():
             total = await db.scalar(select(func.count(ForwardRule.id)).where(*filters)) or 0
@@ -179,7 +169,8 @@ class ForwardRuleService:
                         logger.warning(f"⚠️ 时间字段 {time_field} 格式无效: {time_value}, 错误: {e}")
                         kwargs.pop(time_field, None)
             
-            destination_ids = kwargs.pop('destination_ids', None)
+            kwargs.pop('destination_ids', None)
+            kwargs['delivery_mode'] = 'manual'
 
             # 添加更新时间
             kwargs['updated_at'] = get_user_now()
@@ -190,25 +181,6 @@ class ForwardRuleService:
             
             async with db_manager.async_session() as db:
                 try:
-                    if destination_ids is not None:
-                        rule_result = await db.execute(
-                            select(ForwardRule)
-                            .where(ForwardRule.id == rule_id)
-                            .options(selectinload(ForwardRule.delivery_targets))
-                        )
-                        rule = rule_result.scalar_one_or_none()
-                        if not rule:
-                            return False
-                        rule.delivery_targets = list((await db.scalars(
-                            select(DeliveryTarget).where(
-                                DeliveryTarget.id.in_(destination_ids or [-1]),
-                                DeliveryTarget.is_active.is_(True),
-                                DeliveryTarget.is_deleted.is_(False),
-                            )
-                        )).all())
-                        if not rule.delivery_targets:
-                            raise ValueError("至少选择一个可用的发送目标")
-
                     # 更新前查询当前值
                     before_stmt = select(ForwardRule.is_active).where(ForwardRule.id == rule_id)
                     before_result = await db.execute(before_stmt)
@@ -337,12 +309,6 @@ class ForwardRuleService:
                     max_message_length=source_rule.max_message_length,
                     enable_link_preview=source_rule.enable_link_preview
                 )
-                target_ids = [target.id for target in source_rule.delivery_targets]
-                if target_ids:
-                    new_rule.delivery_targets = list((await db.scalars(
-                        select(DeliveryTarget).where(DeliveryTarget.id.in_(target_ids))
-                    )).all())
-                
                 db.add(new_rule)
                 await db.commit()
                 await db.refresh(new_rule)

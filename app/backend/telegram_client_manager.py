@@ -926,7 +926,6 @@ class TelegramClientManager:
                 stmt = select(ForwardRule).options(
                     selectinload(ForwardRule.keywords),
                     selectinload(ForwardRule.replace_rules),
-                    selectinload(ForwardRule.delivery_targets),
                 ).where(
                     ForwardRule.source_chat_id == chat_id,
                     ForwardRule.is_active == True,
@@ -1010,7 +1009,7 @@ class TelegramClientManager:
             
             from services.message_queue_service import get_message_queue_service
             queue_id = await get_message_queue_service().enqueue(
-                rule, message, text_to_forward, self.client, media_messages=media_messages
+                rule, message, text_to_forward, self.client, media_messages=media_messages, is_edited=is_edited
             )
             if queue_id:
                 action = "更新" if is_edited else "入队"

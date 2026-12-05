@@ -273,13 +273,15 @@ const KeywordsPage: React.FC = () => {
             label="类型"
             name="is_blacklist"
             valuePropName="checked"
-            tooltip="黑名单：包含该关键词的消息不会被转发；白名单：只有包含该关键词的消息才会被转发"
+            tooltip="黑名单：包含该关键词的消息不会被采集；白名单：只有包含该关键词的消息才会被采集"
           >
             <Switch
               checkedChildren="黑名单"
               unCheckedChildren="白名单"
             />
           </Form.Item>
+          <Form.Item name="is_regex" label="正则表达式" valuePropName="checked"><Switch /></Form.Item>
+          <Form.Item name="case_sensitive" label="区分大小写" valuePropName="checked"><Switch /></Form.Item>
         </Form>
       </Modal>
     </div>

@@ -349,15 +349,6 @@ const RulesList: React.FC = () => {
       },
     },
     {
-      title: '发送方式',
-      key: 'delivery',
-      width: 230,
-      render: (_: unknown, record: ForwardRule) => <div>
-        <Tag color={record.delivery_mode === 'manual' ? 'gold' : 'blue'}>{record.delivery_mode === 'manual' ? '人工审核' : '自动发送'}</Tag>
-        {record.delivery_targets.map(target => <Tag key={target.id} color={target.target_type === 'webhook' ? 'green' : 'cyan'}>{target.name}</Tag>)}
-      </div>,
-    },
-    {
       title: '状态',
       dataIndex: 'is_active',
       key: 'is_active',
@@ -446,7 +437,7 @@ const RulesList: React.FC = () => {
       width: 250,
       render: (_: unknown, record: ForwardRule) => (
         <Space size="small" wrap>
-          <Tooltip title={`点击${record.enable_text ? '关闭' : '开启'}文本消息转发`}>
+          <Tooltip title={`点击${record.enable_text ? '关闭' : '开启'}文本消息采集`}>
             <Button
               type="text"
               size="small"
@@ -461,7 +452,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_photo ? '关闭' : '开启'}图片消息转发`}>
+          <Tooltip title={`点击${record.enable_photo ? '关闭' : '开启'}图片消息采集`}>
             <Button
               type="text"
               size="small"
@@ -476,7 +467,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_video ? '关闭' : '开启'}视频消息转发`}>
+          <Tooltip title={`点击${record.enable_video ? '关闭' : '开启'}视频消息采集`}>
             <Button
               type="text"
               size="small"
@@ -491,7 +482,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_document ? '关闭' : '开启'}文档消息转发`}>
+          <Tooltip title={`点击${record.enable_document ? '关闭' : '开启'}文档消息采集`}>
             <Button
               type="text"
               size="small"
@@ -506,7 +497,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_audio ? '关闭' : '开启'}音频消息转发`}>
+          <Tooltip title={`点击${record.enable_audio ? '关闭' : '开启'}音频消息采集`}>
             <Button
               type="text"
               size="small"
@@ -521,7 +512,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_voice ? '关闭' : '开启'}语音消息转发`}>
+          <Tooltip title={`点击${record.enable_voice ? '关闭' : '开启'}语音消息采集`}>
             <Button
               type="text"
               size="small"
@@ -536,7 +527,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_sticker ? '关闭' : '开启'}贴纸消息转发`}>
+          <Tooltip title={`点击${record.enable_sticker ? '关闭' : '开启'}贴纸消息采集`}>
             <Button
               type="text"
               size="small"
@@ -551,7 +542,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_animation ? '关闭' : '开启'}动画消息转发`}>
+          <Tooltip title={`点击${record.enable_animation ? '关闭' : '开启'}动画消息采集`}>
             <Button
               type="text"
               size="small"
@@ -566,7 +557,7 @@ const RulesList: React.FC = () => {
               loading={toggleFeatureMutation.isPending}
             />
           </Tooltip>
-          <Tooltip title={`点击${record.enable_webpage ? '关闭' : '开启'}网页消息转发`}>
+          <Tooltip title={`点击${record.enable_webpage ? '关闭' : '开启'}网页消息采集`}>
             <Button
               type="text"
               size="small"
@@ -598,9 +589,11 @@ const RulesList: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
-      width: 120,
+      width: 220,
       render: (_: any, record: ForwardRule) => (
         <Space>
+          <Button size="small" onClick={() => navigate('/rules/' + record.id + '/keywords')}>关键词</Button>
+          <Button size="small" onClick={() => navigate('/rules/' + record.id + '/replacements')}>替换</Button>
           <Tooltip title="编辑规则">
             <Button
               type="primary"
@@ -648,7 +641,7 @@ const RulesList: React.FC = () => {
     <div style={{ padding: '24px' }}>
       <Card className="glass-card">
         <div style={{ marginBottom: '16px' }}>
-          <Title level={2} style={{ color: colors.textPrimary, margin: '0 0 16px 0' }}>转发规则管理</Title>
+          <Title level={2} style={{ color: colors.textPrimary, margin: '0 0 16px 0' }}>采集规则管理</Title>
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
             <Space>
             <Search
@@ -707,8 +700,8 @@ const RulesList: React.FC = () => {
             emptyText: (
               <TableEmpty 
                 icon="📋"
-                title="暂无转发规则"
-                description='点击"新建规则"开始创建您的第一个转发规则'
+                title="暂无采集规则"
+                description='点击"新建规则"开始创建您的第一个采集规则'
               />
             )
           }}

@@ -14,7 +14,7 @@ from pathlib import Path
 
 # 导入API路由
 from api.routes import (
-    auth, chats, clients, dashboard, delivery_targets, messages,
+    auth, categories, chats, clients, dashboard, delivery_targets, messages,
     public_resources, rules, settings, system, users,
 )
 
@@ -100,10 +100,10 @@ app = FastAPI(
 
 ### 🌟 主要功能
 
-* **消息队列**: 实时消息经过过滤、替换和去重后持久化
+* **消息列表**: 实时消息经过过滤、替换和去重后持久化
 * **多目标投递**: 支持 Telegram 复制发送和签名 Webhook
 * **客户端管理**: 多账号管理，支持会话持久化
-* **规则引擎**: 灵活的转发规则配置
+* **规则引擎**: 灵活的采集规则配置
 * **人工审核**: 支持编辑、批准、拒绝和失败重试
 
 ### 🔐 认证说明
@@ -145,8 +145,8 @@ app = FastAPI(
             "description": "系统配置和管理，包括系统信息、运行状态等"
         },
         {
-            "name": "转发规则",
-            "description": "消息转发规则的增删改查，支持关键词过滤、黑白名单等"
+            "name": "采集规则",
+            "description": "消息采集规则的增删改查，支持关键词过滤、黑白名单等"
         },
         {
             "name": "聊天管理",
@@ -165,7 +165,7 @@ app = FastAPI(
             "description": "数据统计和可视化，展示系统运行状态和统计信息"
         },
         {
-            "name": "消息队列",
+            "name": "消息列表",
             "description": "过滤和去重后的消息审核、缓存与投递状态"
         },
         {
@@ -199,13 +199,15 @@ app.add_middleware(
 app.include_router(auth.router, prefix="/api", tags=["认证"])  # 认证路由（不需要auth前缀，因为router已经有了）
 app.include_router(users.router, prefix="/api/users", tags=["用户管理"])
 app.include_router(system.router, prefix="/api/system", tags=["系统管理"])
-app.include_router(rules.router, prefix="/api/rules", tags=["转发规则"])
+app.include_router(rules.router, prefix="/api/rules", tags=["采集规则"])
 app.include_router(chats.router, prefix="/api/chats", tags=["聊天管理"])
 app.include_router(clients.router, prefix="/api/clients", tags=["客户端管理"])
 app.include_router(settings.router, prefix="/api/settings", tags=["系统设置"])
 app.include_router(dashboard.router, prefix="/api/dashboard", tags=["仪表板"])
-app.include_router(messages.router, prefix="/api/messages", tags=["消息队列"])
+app.include_router(messages.router, prefix="/api/messages", tags=["消息列表"])
 app.include_router(delivery_targets.router, prefix="/api/delivery-targets", tags=["发送目标"])
+app.include_router(categories.router, prefix="/api/categories", tags=["消息分类"])
+app.include_router(categories.public, prefix="/public/categories", tags=["分类预览"])
 app.include_router(public_resources.router, prefix="/public/resources", tags=["公开资源"])
 
 

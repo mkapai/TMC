@@ -70,7 +70,7 @@ export interface QueuedMessage {
   message_type: string;
   delivery_mode: 'auto' | 'manual';
   selected_target_ids: number[];
-  available_target_ids: number[];
+  categories: { id: number; name: string }[];
   status: QueueMessageStatus;
   editable: boolean;
   error_message?: string;

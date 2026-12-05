@@ -9,25 +9,16 @@ from services.business_services import ForwardRuleService
 
 
 @pytest.mark.asyncio
-async def test_create_rule_returns_serializable_delivery_targets(session_factory):
-    async with session_factory() as db:
-        target = DeliveryTarget(name="target", target_type="telegram")
-        db.add(target)
-        await db.commit()
-        target_id = target.id
-
+async def test_create_rule_without_targets(session_factory):
     rule = await ForwardRuleService.create_rule(
         name="rule",
         source_chat_id="-1001",
         source_chat_name="source",
-        destination_ids=[target_id],
     )
 
     data = _serialize_rule(rule)
-    assert data["destination_ids"] == [target_id]
-    assert data["delivery_targets"] == [
-        {"id": target_id, "name": "target", "target_type": "telegram"}
-    ]
+    assert data["destination_ids"] == []
+    assert data["delivery_mode"] == "manual"
 
 
 @pytest.mark.asyncio

@@ -52,8 +52,6 @@ class ForwardRuleCreate(BaseModel):
     source_chat_name: Optional[str] = None
     client_id: str = "main_user"
     client_type: Literal["user", "bot"] = "user"
-    delivery_mode: Literal["auto", "manual"] = "auto"
-    destination_ids: list[int] = Field(min_length=1)
     is_active: bool = True
 
 
@@ -62,8 +60,6 @@ class ForwardRuleResponse(BaseModel):
     name: str
     source_chat_id: str
     client_id: str
-    delivery_mode: Literal["auto", "manual"]
-    destination_ids: list[int]
     is_active: bool
     created_at: datetime
     updated_at: datetime

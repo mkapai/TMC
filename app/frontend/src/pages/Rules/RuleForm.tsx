@@ -26,10 +26,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { rulesApi } from '../../services/rules';
 import { chatsApi } from '../../services/chats';
 import { clientsApi } from '../../services/clients';
-import { deliveryTargetsApi } from '../../services/deliveryTargets';
 import type { CreateRuleDto, UpdateRuleDto } from '../../types/rule';
 import type { ApiError } from '../../types/client';
-import { buildRuleDeliveryFields } from './deliveryFields';
 // z-index问题已在 styles/components/modal.css 中解决
 
 const { Title } = Typography;
@@ -38,10 +36,12 @@ const { Option } = Select;
 const RuleForm: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const preset = new URLSearchParams(window.location.search);
   const queryClient = useQueryClient();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
 
+  const clientId = Form.useWatch('client_id', form);
   const isEdit = Boolean(id);
   const ruleId = id ? parseInt(id, 10) : undefined;
 
@@ -55,11 +55,6 @@ const RuleForm: React.FC = () => {
   const { data: clientsData } = useQuery({
     queryKey: ['clients'],
     queryFn: clientsApi.getClients
-  });
-
-  const { data: deliveryTargets = [] } = useQuery({
-    queryKey: ['delivery-targets'],
-    queryFn: deliveryTargetsApi.list,
   });
 
   // 获取规则详情（编辑模式）
@@ -83,10 +78,10 @@ const RuleForm: React.FC = () => {
   // 创建规则
   const createMutation = useMutation({
     mutationFn: (data: CreateRuleDto) => rulesApi.create(data),
-    onSuccess: () => {
+    onSuccess: (created) => {
       message.success('规则创建成功');
       queryClient.invalidateQueries({ queryKey: ['rules'] });
-      navigate('/rules');
+      navigate(created.enable_keyword_filter ? '/rules/' + created.id + '/keywords' : created.enable_regex_replace ? '/rules/' + created.id + '/replacements' : '/rules');
     },
     onError: (error: ApiError) => {
       message.error(error.response?.data?.message || '创建规则失败');
@@ -113,24 +108,7 @@ const RuleForm: React.FC = () => {
     if (ruleData) {
       console.log('设置表单数据:', ruleData);
       form.setFieldsValue({
-        name: ruleData.name,
-        source_chat_id: ruleData.source_chat_id,
-        delivery_mode: ruleData.delivery_mode,
-        destination_ids: ruleData.destination_ids,
-        enable_keyword_filter: ruleData.enable_keyword_filter,
-        enable_regex_replace: ruleData.enable_regex_replace,
-        forward_delay: ruleData.forward_delay,
-        enable_link_preview: ruleData.enable_link_preview,
-        enable_text: ruleData.enable_text,
-        enable_photo: ruleData.enable_photo,
-        enable_video: ruleData.enable_video,
-        enable_document: ruleData.enable_document,
-        enable_audio: ruleData.enable_audio,
-        enable_voice: ruleData.enable_voice,
-        enable_sticker: ruleData.enable_sticker,
-        enable_animation: ruleData.enable_animation,
-        enable_webpage: ruleData.enable_webpage,
-        time_filter_type: ruleData.time_filter_type,
+        ...ruleData,
         start_time: ruleData.start_time ? dayjs(ruleData.start_time) : null,
         end_time: ruleData.end_time ? dayjs(ruleData.end_time) : null,
         client_id: ruleData.client_id || 'main_user',
@@ -164,13 +142,13 @@ const RuleForm: React.FC = () => {
     try {
       // 从聊天列表中查找对应的聊天名称 (处理字符串和数字类型匹配)
       const sourceChat = chats.find(chat => String(chat.id) === String(values.source_chat_id));
-      const sourceChatName = sourceChat ? (sourceChat.title || sourceChat.id) : '';
+      const sourceChatName = sourceChat ? (sourceChat.title || sourceChat.id) : preset.get('source_chat_name') || ruleData?.source_chat_name || '';
 
-      const ruleData = {
+      const payload = {
         name: values.name,
         source_chat_id: values.source_chat_id,
         source_chat_name: sourceChatName,
-        ...buildRuleDeliveryFields(values),
+
         
         // 功能开关
         enable_keyword_filter: values.enable_keyword_filter || false,
@@ -188,7 +166,7 @@ const RuleForm: React.FC = () => {
         enable_webpage: values.enable_webpage !== false,
         
         // 高级设置
-        forward_delay: values.forward_delay || 0,
+
         enable_link_preview: values.enable_link_preview !== false,
         
         // 时间过滤
@@ -214,9 +192,9 @@ const RuleForm: React.FC = () => {
       };
 
       if (isEdit && ruleId) {
-        updateMutation.mutate({ id: ruleId, data: ruleData });
+        updateMutation.mutate({ id: ruleId, data: payload });
       } else {
-        createMutation.mutate(ruleData);
+        createMutation.mutate(payload);
       }
     } catch (error) {
       console.error('提交失败:', error);
@@ -240,7 +218,7 @@ const RuleForm: React.FC = () => {
     );
   }
 
-  const chats = chatsData?.chats || [];
+  const chats = (chatsData?.chats || []).filter(chat => chat.client_id === clientId);
 
   return (
     <Card className="glass-card">
@@ -254,7 +232,7 @@ const RuleForm: React.FC = () => {
             返回
           </Button>
           <Title level={2} style={{ margin: 0, color: 'var(--color-text-primary)' }}>
-            {isEdit ? '编辑转发规则' : '创建转发规则'}
+            {isEdit ? '编辑采集规则' : '创建采集规则'}
           </Title>
         </div>
       </div>
@@ -274,11 +252,12 @@ const RuleForm: React.FC = () => {
           enable_animation: true,
           enable_webpage: true,
           enable_link_preview: true,
-          forward_delay: 0,
-          client_id: 'main_user',
-          client_type: 'user',
-          delivery_mode: 'auto',
-          destination_ids: [],
+
+          client_id: preset.get('client_id') || undefined,
+          name: preset.get('source_chat_name') || undefined,
+          source_chat_id: preset.get('source_chat_id') || undefined,
+          client_type: preset.get('client_type') || 'user',
+
           time_filter_type: 'after_start',
           // 新功能默认值
           enable_deduplication: false,
@@ -296,12 +275,12 @@ const RuleForm: React.FC = () => {
               name="name"
               rules={[{ required: true, message: '请输入规则名称' }]}
             >
-              <Input placeholder="为这个转发规则起一个易识别的名称" />
+              <Input placeholder="为这个采集规则起一个易识别的名称" />
             </Form.Item>
           </Col>
         </Row>
 
-        <Divider orientation="left">转发配置</Divider>
+        <Divider orientation="left">采集配置</Divider>
 
         <Row gutter={24}>
           <Col span={12}>
@@ -328,32 +307,7 @@ const RuleForm: React.FC = () => {
               </Select>
             </Form.Item>
           </Col>
-          <Col span={12}>
-            <Form.Item
-              label="发送模式"
-              name="delivery_mode"
-              rules={[{ required: true, message: '请选择发送模式' }]}
-            >
-              <Select options={[{ value: 'auto', label: '自动发送' }, { value: 'manual', label: '人工审核' }]} />
-            </Form.Item>
-          </Col>
         </Row>
-
-        <Form.Item
-          label="发送目标"
-          name="destination_ids"
-          rules={[{ required: true, type: 'array', min: 1, message: '至少选择一个发送目标' }]}
-        >
-          <Select
-            mode="multiple"
-            placeholder="选择一个或多个 Telegram / Webhook 目标"
-            optionFilterProp="label"
-            options={deliveryTargets.filter(target => target.is_active || ruleData?.destination_ids.includes(target.id)).map(target => ({
-              value: target.id,
-              label: `${target.name} (${target.target_type})`,
-            }))}
-          />
-        </Form.Item>
 
         <Divider orientation="left">客户端选择</Divider>
         
@@ -370,6 +324,7 @@ const RuleForm: React.FC = () => {
                 dropdownStyle={{ zIndex: 1051 }}
                 getPopupContainer={(triggerNode) => triggerNode.parentNode as HTMLElement}
                 onChange={(value) => {
+                  form.setFieldValue("source_chat_id", undefined);
                   // 当选择客户端时，自动设置客户端类型
                   if (value && clientsData?.clients?.[value]) {
                     const clientType = clientsData.clients[value].client_type;
@@ -405,45 +360,22 @@ const RuleForm: React.FC = () => {
 
         <Row gutter={24}>
           <Col span={6}>
-            <Form.Item label="转发文本消息" name="enable_text" valuePropName="checked">
+            <Form.Item label="采集文本消息" name="enable_text" valuePropName="checked">
               <Switch />
             </Form.Item>
           </Col>
           <Col span={6}>
-            <Form.Item label="转发图片" name="enable_photo" valuePropName="checked">
+            <Form.Item label="采集图片" name="enable_photo" valuePropName="checked">
               <Switch />
             </Form.Item>
           </Col>
           <Col span={6}>
-            <Form.Item label="转发视频" name="enable_video" valuePropName="checked">
+            <Form.Item label="采集视频" name="enable_video" valuePropName="checked">
               <Switch />
             </Form.Item>
           </Col>
           <Col span={6}>
-            <Form.Item label="转发文档" name="enable_document" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Col>
-        </Row>
-
-        <Row gutter={24}>
-          <Col span={6}>
-            <Form.Item label="转发音频" name="enable_audio" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Col>
-          <Col span={6}>
-            <Form.Item label="转发语音" name="enable_voice" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Col>
-          <Col span={6}>
-            <Form.Item label="转发贴纸" name="enable_sticker" valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Col>
-          <Col span={6}>
-            <Form.Item label="转发动图" name="enable_animation" valuePropName="checked">
+            <Form.Item label="采集文档" name="enable_document" valuePropName="checked">
               <Switch />
             </Form.Item>
           </Col>
@@ -451,7 +383,30 @@ const RuleForm: React.FC = () => {
 
         <Row gutter={24}>
           <Col span={6}>
-            <Form.Item label="转发网页" name="enable_webpage" valuePropName="checked">
+            <Form.Item label="采集音频" name="enable_audio" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </Col>
+          <Col span={6}>
+            <Form.Item label="采集语音" name="enable_voice" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </Col>
+          <Col span={6}>
+            <Form.Item label="采集贴纸" name="enable_sticker" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </Col>
+          <Col span={6}>
+            <Form.Item label="采集动图" name="enable_animation" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </Col>
+        </Row>
+
+        <Row gutter={24}>
+          <Col span={6}>
+            <Form.Item label="采集网页" name="enable_webpage" valuePropName="checked">
               <Switch />
             </Form.Item>
           </Col>
@@ -477,34 +432,25 @@ const RuleForm: React.FC = () => {
         <Row gutter={24}>
           <Col span={12}>
             <Form.Item
-              label="转发延迟 (秒)"
-              name="forward_delay"
-              tooltip="消息转发前的延迟时间，0表示立即转发"
-            >
-              <InputNumber min={0} max={3600} style={{ width: '100%' }} />
-            </Form.Item>
-          </Col>
-          <Col span={12}>
-            <Form.Item
               label="时间过滤"
               name="time_filter_type"
               tooltip={
                 <div style={{ maxWidth: '400px' }}>
                   <div><strong>时间过滤规则详解：</strong></div>
                   <div style={{ marginTop: '8px' }}>
-                    <div><strong>1. 仅转发启动后的消息</strong>：从启动或开启转发功能的那一刻起，只转发之后产生的新消息</div>
+                    <div><strong>1. 仅采集启动后的消息</strong>：从启动或开启采集功能的那一刻起，只采集之后产生的新消息</div>
                     <div><strong>2. 不限制时间</strong>：对收到的实时消息不增加时间条件</div>
-                    <div><strong>3. 仅转发当天消息</strong>：以自然日(0点-24点)为标准，只转发当天的消息</div>
-                    <div><strong>4. 从指定时间开始</strong>：回填并转发从自定义日期时间点开始的历史及新消息</div>
-                    <div><strong>5. 指定时间段内</strong>：回填并转发设定时间段内的历史消息</div>
+                    <div><strong>3. 仅采集当天消息</strong>：以自然日(0点-24点)为标准，只采集当天的消息</div>
+                    <div><strong>4. 从指定时间开始</strong>：回填并采集从自定义日期时间点开始的历史及新消息</div>
+                    <div><strong>5. 指定时间段内</strong>：回填并采集设定时间段内的历史消息</div>
                   </div>
                 </div>
               }
             >
               <Select>
-                <Option value="after_start">仅转发启动后的消息</Option>
+                <Option value="after_start">仅采集启动后的消息</Option>
                 <Option value="all_messages">实时消息不限制时间</Option>
-                <Option value="today_only">仅转发当天消息</Option>
+                <Option value="today_only">仅采集当天消息</Option>
                 <Option value="from_time">从指定时间开始</Option>
                 <Option value="time_range">指定时间段内</Option>
               </Select>
@@ -533,7 +479,7 @@ const RuleForm: React.FC = () => {
                       rules={[{ required: true, message: '请选择开始时间' }]}
                       tooltip={
                         timeFilterType === 'from_time' 
-                          ? "从这个时间点开始转发所有消息" 
+                          ? "从这个时间点开始采集所有消息"
                           : "时间段的开始时间"
                       }
                     >
@@ -552,7 +498,7 @@ const RuleForm: React.FC = () => {
                       label="结束时间"
                       name="end_time"
                       rules={[{ required: true, message: '请选择结束时间' }]}
-                      tooltip="时间段的结束时间，超过此时间的消息不会被转发"
+                      tooltip="时间段的结束时间，超过此时间的消息不会被采集"
                     >
                       <DatePicker 
                         showTime
@@ -576,7 +522,7 @@ const RuleForm: React.FC = () => {
               label="启用消息去重" 
               name="enable_deduplication" 
               valuePropName="checked"
-              tooltip="防止重复消息被多次转发，有效减少刷屏"
+              tooltip="防止重复消息被多次采集，有效减少刷屏"
             >
               <Switch />
             </Form.Item>
@@ -595,7 +541,7 @@ const RuleForm: React.FC = () => {
                     <Form.Item
                       label="去重时间窗口 (秒)"
                       name="dedup_time_window"
-                      tooltip="在此时间窗口内，相同的消息只转发一次。默认3600秒(1小时)"
+                      tooltip="在此时间窗口内，相同的消息只采集一次。默认3600秒(1小时)"
                     >
                       <InputNumber 
                         min={60} 
@@ -639,7 +585,7 @@ const RuleForm: React.FC = () => {
               label="启用发送者过滤" 
               name="enable_sender_filter" 
               valuePropName="checked"
-              tooltip="只转发特定发送者的消息，或阻止特定发送者"
+              tooltip="只采集特定发送者的消息，或阻止特定发送者"
             >
               <Switch />
             </Form.Item>
@@ -658,7 +604,7 @@ const RuleForm: React.FC = () => {
                     <Form.Item
                       label="过滤模式"
                       name="sender_filter_mode"
-                      tooltip="白名单：只转发名单中的发送者；黑名单：阻止名单中的发送者"
+                      tooltip="白名单：只采集名单中的发送者；黑名单：阻止名单中的发送者"
                     >
                       <Select placeholder="选择过滤模式">
                         <Option value="whitelist">白名单模式</Option>
@@ -672,7 +618,7 @@ const RuleForm: React.FC = () => {
                     <Form.Item
                       label="白名单"
                       name="sender_whitelist"
-                      tooltip="输入允许转发的发送者，每行一个或用逗号分隔。支持用户名（@username）或用户ID（数字）"
+                      tooltip="输入允许采集的发送者，每行一个或用逗号分隔。支持用户名（@username）或用户ID（数字）"
                       help={
                         <div style={{ fontSize: '12px', color: '#8c8c8c' }}>
                           💡 支持多种格式：

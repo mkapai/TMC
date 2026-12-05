@@ -18,6 +18,7 @@ export default defineConfig({
   server: {
     port: 3000,
     proxy: {
+      '/public': 'http://127.0.0.1:9393',
       '/api': {
         target: 'http://127.0.0.1:9393',
         changeOrigin: true,

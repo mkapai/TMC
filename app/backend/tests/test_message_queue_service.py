@@ -75,8 +75,7 @@ async def test_auto_enqueue_is_unique_and_deduplicates_content(session_factory):
     async with session_factory() as db:
         assert await db.scalar(select(func.count(QueuedMessage.id))) == 1
         jobs = list((await db.scalars(select(DeliveryJob))).all())
-        assert {job.target_id for job in jobs} == {target.id for target in targets}
-        assert {job.status for job in jobs} == {"pending"}
+        assert jobs == []
 
 
 @pytest.mark.asyncio
@@ -265,31 +264,21 @@ async def test_manual_message_can_be_edited_and_pushed_atomically(session_factor
 
 
 @pytest.mark.asyncio
-async def test_auto_review_cancels_and_reactivates_unsent_targets(session_factory):
+async def test_saving_collected_message_without_targets_creates_no_jobs(session_factory):
     service = MessageQueueService()
-    rule, targets = await create_rule(session_factory)
+    rule, _ = await create_rule(session_factory)
     message_id = await service.enqueue(rule, telegram_message(30), "draft", None)
-
-    await service.update_review(message_id, "one target", [targets[0].id])
+    await service.update_review(message_id, "edited", [])
+    await service.enqueue(rule, telegram_message(30), "draft", None)
     async with session_factory() as db:
-        jobs = list((await db.scalars(
-            select(DeliveryJob).order_by(DeliveryJob.target_id)
-        )).all())
-        assert [job.status for job in jobs] == ["pending", "cancelled"]
-
-    await service.update_review(message_id, "both targets", [target.id for target in targets])
-    async with session_factory() as db:
-        message = (await db.execute(
-            select(QueuedMessage)
-            .where(QueuedMessage.id == message_id)
-            .options(selectinload(QueuedMessage.delivery_jobs))
-        )).scalar_one()
-        assert message.status == "queued"
-        assert {job.status for job in message.delivery_jobs} == {"pending"}
+        message = await db.get(QueuedMessage, message_id)
+        assert message.status == "pending_review"
+        assert message.processed_text == "edited"
+        assert await db.scalar(select(func.count(DeliveryJob.id))) == 0
 
 
 @pytest.mark.asyncio
-async def test_review_rejects_targets_outside_the_rule(session_factory):
+async def test_send_accepts_targets_outside_the_rule(session_factory):
     service = MessageQueueService()
     rule, _ = await create_rule(session_factory, mode="manual")
     async with session_factory() as db:
@@ -298,8 +287,9 @@ async def test_review_rejects_targets_outside_the_rule(session_factory):
         await db.commit()
     message_id = await service.enqueue(rule, telegram_message(40), "draft", None)
 
-    with pytest.raises(MessageQueueError, match="不属于当前规则"):
-        await service.update_review(message_id, "edited", [outsider.id])
+    await service.update_review(message_id, "edited", [outsider.id], push=True)
+    async with session_factory() as db:
+        assert await db.scalar(select(DeliveryJob.target_id)) == outsider.id
 
 
 @pytest.mark.asyncio
@@ -316,7 +306,7 @@ async def test_edited_message_is_rejected_only_before_delivery_starts(session_fa
             .options(selectinload(QueuedMessage.delivery_jobs))
         )).scalar_one()
         assert message.status == "rejected"
-        assert {job.status for job in message.delivery_jobs} == {"cancelled"}
+        assert not message.delivery_jobs
 
 
 @pytest.mark.asyncio
@@ -326,7 +316,7 @@ async def test_edited_message_reapplies_window_deduplication(session_factory):
     await service.enqueue(rule, telegram_message(60), "first", None)
     edited_id = await service.enqueue(rule, telegram_message(61), "second", None)
 
-    await service.enqueue(rule, telegram_message(61), "first", None)
+    await service.enqueue(rule, telegram_message(61), "first", None, is_edited=True)
 
     async with session_factory() as db:
         message = (await db.execute(
@@ -336,7 +326,7 @@ async def test_edited_message_reapplies_window_deduplication(session_factory):
         )).scalar_one()
         assert message.status == "rejected"
         assert "去重时间窗" in message.error_message
-        assert {job.status for job in message.delivery_jobs} == {"cancelled"}
+        assert not message.delivery_jobs
 
 
 @pytest.mark.asyncio
@@ -344,8 +334,9 @@ async def test_partially_sent_message_cannot_be_deleted_while_a_job_is_sending(
     session_factory,
 ):
     service = MessageQueueService()
-    rule, _ = await create_rule(session_factory)
+    rule, targets = await create_rule(session_factory)
     message_id = await service.enqueue(rule, telegram_message(70), "message", None)
+    await service.update_review(message_id, "message", [t.id for t in targets], push=True)
     async with session_factory() as db:
         message = (await db.execute(
             select(QueuedMessage)

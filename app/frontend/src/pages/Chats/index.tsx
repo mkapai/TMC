@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import React, { useEffect, useState } from 'react';
 import { 
   Card, 
@@ -307,6 +308,7 @@ const ChatsPage: React.FC = () => {
       width: 120,
       render: (_: unknown, record: Chat) => (
         <Space>
+          <Link to={chatsApi.generateCreateRuleUrl(record.id, record.title || record.name || record.id, record.client_id, record.client_type)}>设置采集规则</Link>
           <Tooltip title="查看详情">
             <Button
               type="primary"

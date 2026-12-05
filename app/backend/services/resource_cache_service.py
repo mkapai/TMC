@@ -86,10 +86,12 @@ class ResourceCacheService:
             except TimeoutError as exc:
                 raise ResourceCacheError("Telegram 附件摄取超时，请重试") from exc
             actual_path = Path(downloaded or storage_path).resolve()
-            if not actual_path.exists() or message_dir not in actual_path.parents:
+            if not downloaded or not actual_path.is_file() or message_dir not in actual_path.parents:
                 raise ResourceCacheError("Telegram 附件下载失败")
 
             size = actual_path.stat().st_size
+            if not size or (expected_size and size != expected_size):
+                raise ResourceCacheError("Telegram 附件下载不完整，请重试")
             await self.ensure_capacity(db, size)
             digest = hashlib.sha256()
             with actual_path.open("rb") as stream:

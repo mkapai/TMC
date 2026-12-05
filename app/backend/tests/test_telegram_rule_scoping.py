@@ -37,7 +37,7 @@ async def test_rule_processing_does_not_truncate_message_text(monkeypatch):
     captured = {}
 
     class QueueStub:
-        async def enqueue(self, rule, message, processed_text, client, media_messages=None):
+        async def enqueue(self, rule, message, processed_text, client, media_messages=None, is_edited=False):
             captured["processed_text"] = processed_text
             return 1
 

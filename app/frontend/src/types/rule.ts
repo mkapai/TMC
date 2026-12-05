@@ -82,8 +82,8 @@ export interface CreateRuleDto {
   name: string;
   source_chat_id: string;
   source_chat_name?: string;
-  delivery_mode: 'auto' | 'manual';
-  destination_ids: number[];
+  delivery_mode?: 'auto' | 'manual';
+  destination_ids?: number[];
   
   // 功能开关
   is_active?: boolean;
@@ -131,6 +131,8 @@ export interface CreateKeywordDto {
   rule_id: number;
   keyword: string;
   is_blacklist?: boolean;
+  is_regex?: boolean;
+  case_sensitive?: boolean;
 }
 
 export interface CreateReplaceRuleDto {

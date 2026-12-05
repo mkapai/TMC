@@ -163,9 +163,10 @@ export const chatsApi = {
   },
 
   // 生成创建规则的URL
-  generateCreateRuleUrl: (chatId: string, chatTitle: string): string => {
+  generateCreateRuleUrl: (chatId: string, chatTitle: string, clientId: string, clientType: string): string => {
     const params = new URLSearchParams({
       source_chat_id: chatId,
+      client_id: clientId, client_type: clientType,
       source_chat_name: chatTitle
     });
     return `/rules/new?${params.toString()}`;

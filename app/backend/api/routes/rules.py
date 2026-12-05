@@ -15,6 +15,7 @@ from auth import get_current_user
 from models import User
 from timezone_utils import database_time_to_utc_isoformat, rule_time_to_database_time
 import json
+import re
 from datetime import datetime
 
 logger = get_logger('api.rules', 'api.log')
@@ -29,6 +30,18 @@ def _refresh_and_backfill_rule(rule) -> None:
     bot.refresh_monitored_chats()
     if rule.is_active and rule.time_filter_type in {"from_time", "time_range"} and rule.start_time:
         bot.multi_client_manager.schedule_history_backfill(rule.client_id, rule.id)
+
+
+def _invalid_pattern(pattern, is_regex, replacement=None):
+    if not pattern:
+        return JSONResponse({"success": False, "message": "匹配内容不能为空"}, status_code=400)
+    if is_regex:
+        try:
+            compiled = re.compile(pattern)
+            if replacement is not None:
+                compiled.sub(replacement, "")
+        except (re.error, IndexError) as exc:
+            return JSONResponse({"success": False, "message": f"正则表达式无效: {exc}"}, status_code=400)
 
 
 def _serialize_rule(rule, include_relations: bool = False):
@@ -138,7 +151,7 @@ async def create_rule(request: Request):
         from services.business_services import ForwardRuleService
         
         # 验证必需的字段
-        required_fields = ['name', 'source_chat_id', 'destination_ids']
+        required_fields = ['name', 'source_chat_id']
         for field in required_fields:
             if field not in data:
                 return JSONResponse(content={
@@ -147,10 +160,6 @@ async def create_rule(request: Request):
                 }, status_code=400)
         
         # 提取参数，排除必需字段和已明确传递的字段
-        if data.get('delivery_mode', 'auto') not in ('auto', 'manual'):
-            return JSONResponse(content={"success": False, "message": "无效的发送模式"}, status_code=400)
-        if not data.get('destination_ids'):
-            return JSONResponse(content={"success": False, "message": "至少选择一个发送目标"}, status_code=400)
         excluded_fields = ['name', 'source_chat_id', 'source_chat_name']
         kwargs = {k: v for k, v in data.items() if k not in excluded_fields}
         
@@ -220,11 +229,6 @@ async def update_rule(rule_id: int, request: Request):
                 "message": "规则不存在"
             }, status_code=404)
         
-        if data.get('delivery_mode', existing_rule.delivery_mode) not in ('auto', 'manual'):
-            return JSONResponse(content={"success": False, "message": "无效的发送模式"}, status_code=400)
-        if 'destination_ids' in data and not data['destination_ids']:
-            return JSONResponse(content={"success": False, "message": "至少选择一个发送目标"}, status_code=400)
-
         # 过滤掉不应该更新的字段
         excluded_fields = ['id', 'created_at']
         update_data = {k: v for k, v in data.items() if k not in excluded_fields}
@@ -321,6 +325,8 @@ async def list_keywords(rule_id: int):
                     "rule_id": kw.rule_id,
                     "keyword": kw.keyword,
                     "is_blacklist": kw.is_exclude,
+                    "is_regex": kw.is_regex,
+                    "case_sensitive": kw.case_sensitive,
                     "created_at": kw.created_at.isoformat() if kw.created_at else None
                 })
             
@@ -346,10 +352,14 @@ async def create_keyword(rule_id: int, request: Request):
         data = await request.json()
         
         async for db in get_db():
+            if error := _invalid_pattern(data.get("keyword"), data.get("is_regex")):
+                return error
             keyword = Keyword(
                 rule_id=rule_id,
                 keyword=data.get('keyword'),
-                is_exclude=data.get('is_blacklist', False)
+                is_exclude=data.get('is_blacklist', False),
+                is_regex=data.get("is_regex", False),
+                case_sensitive=data.get("case_sensitive", False),
             )
             
             db.add(keyword)
@@ -364,6 +374,8 @@ async def create_keyword(rule_id: int, request: Request):
                     "rule_id": keyword.rule_id,
                     "keyword": keyword.keyword,
                     "is_blacklist": keyword.is_exclude,
+                    "is_regex": keyword.is_regex,
+                    "case_sensitive": keyword.case_sensitive,
                     "created_at": keyword.created_at.isoformat() if keyword.created_at else None
                 }
             })
@@ -400,9 +412,13 @@ async def update_keyword(keyword_id: int, request: Request):
             # 更新字段
             if 'keyword' in data:
                 keyword.keyword = data['keyword']
+            keyword.is_regex = data.get("is_regex", keyword.is_regex)
+            keyword.case_sensitive = data.get("case_sensitive", keyword.case_sensitive)
             if 'is_blacklist' in data:
                 keyword.is_exclude = data['is_blacklist']
             
+            if error := _invalid_pattern(keyword.keyword, keyword.is_regex):
+                return error
             await db.commit()
             await db.refresh(keyword)
             
@@ -414,6 +430,8 @@ async def update_keyword(keyword_id: int, request: Request):
                     "rule_id": keyword.rule_id,
                     "keyword": keyword.keyword,
                     "is_blacklist": keyword.is_exclude,
+                    "is_regex": keyword.is_regex,
+                    "case_sensitive": keyword.case_sensitive,
                     "created_at": keyword.created_at.isoformat() if keyword.created_at else None
                 }
             })
@@ -497,6 +515,8 @@ async def batch_create_keywords(rule_id: int, request: Request):
                     "rule_id": kw.rule_id,
                     "keyword": kw.keyword,
                     "is_blacklist": kw.is_exclude,
+                    "is_regex": kw.is_regex,
+                    "case_sensitive": kw.case_sensitive,
                     "created_at": kw.created_at.isoformat() if kw.created_at else None
                 })
             
@@ -528,7 +548,7 @@ async def list_replacements(rule_id: int):
         async for db in get_db():
             result = await db.execute(
                 select(ReplaceRule).where(ReplaceRule.rule_id == rule_id)
-                .order_by(ReplaceRule.priority)
+                .order_by(ReplaceRule.priority, ReplaceRule.id)
             )
             replacements = result.scalars().all()
             
@@ -568,11 +588,13 @@ async def create_replacement(rule_id: int, request: Request):
         data = await request.json()
         
         async for db in get_db():
+            if error := _invalid_pattern(data.get("pattern"), data.get("is_regex", True), data.get("replacement") or ""):
+                return error
             replacement = ReplaceRule(
                 rule_id=rule_id,
                 name=data.get('name'),
                 pattern=data.get('pattern'),
-                replacement=data.get('replacement'),
+                replacement=data.get('replacement') or "",
                 priority=data.get('priority', 1),
                 is_regex=data.get('is_regex', True),
                 is_active=data.get('is_active', True)
@@ -641,6 +663,8 @@ async def update_replacement(replacement_id: int, request: Request):
             if 'is_active' in data:
                 replacement.is_active = data['is_active']
             
+            if error := _invalid_pattern(replacement.pattern, replacement.is_regex, replacement.replacement):
+                return error
             await db.commit()
             await db.refresh(replacement)
             
@@ -941,7 +965,7 @@ async def import_rules(
                         name=rule_data.get("name", ""),
                         source_chat_id=rule_data.get("source_chat_id", ""),
                         source_chat_name=rule_data.get("source_chat_name"),
-                        delivery_mode=rule_data.get("delivery_mode", "auto"),
+                        delivery_mode="manual",
                         is_active=rule_data.get("is_active", True),
                         enable_keyword_filter=rule_data.get("enable_keyword_filter", False),
                         enable_regex_replace=rule_data.get("enable_regex_replace", False),
@@ -979,16 +1003,6 @@ async def import_rules(
                     
                     db.add(new_rule)
                     await db.flush()  # 获取新规则的ID
-                    destination_ids = rule_data.get("destination_ids", [])
-                    if destination_ids:
-                        new_rule.delivery_targets = list((await db.scalars(
-                            select(DeliveryTarget).where(
-                                DeliveryTarget.id.in_(destination_ids),
-                                DeliveryTarget.is_active.is_(True),
-                                DeliveryTarget.is_deleted.is_(False),
-                            )
-                        )).all())
-                    
                     # 导入关键词
                     for kw_data in rule_data.get("keywords", []):
                         keyword = Keyword(

@@ -17,17 +17,17 @@ class KeywordFilter:
         Returns:
             bool: True表示应该转发，False表示不转发
         """
-        if not text or not keywords:
+        if not keywords:
             return True
         
-        text_lower = text.lower()
+        text = text or ""
         
         # 分离包含和排除关键词
         include_keywords = [k for k in keywords if not k.is_exclude]
         exclude_keywords = [k for k in keywords if k.is_exclude]
         
         # 如果有排除关键词且匹配，则不转发
-        if exclude_keywords and self._match_keywords(text_lower, exclude_keywords):
+        if exclude_keywords and self._match_keywords(text, exclude_keywords):
             logger.debug(f"消息被排除关键词过滤: {text[:50]}...")
             return False
         
@@ -36,7 +36,7 @@ class KeywordFilter:
             return True
         
         # 检查是否匹配包含关键词
-        if self._match_keywords(text_lower, include_keywords):
+        if self._match_keywords(text, include_keywords):
             logger.debug(f"消息匹配关键词，准备转发: {text[:50]}...")
             return True
         
@@ -55,11 +55,12 @@ class KeywordFilter:
         try:
             if keyword.is_regex:
                 # 正则表达式匹配
-                pattern = re.compile(keyword.keyword, re.IGNORECASE | re.MULTILINE)
+                flags = re.MULTILINE if keyword.case_sensitive else re.MULTILINE | re.IGNORECASE
+                pattern = re.compile(keyword.keyword, flags)
                 return bool(pattern.search(text))
             else:
                 # 普通字符串匹配
-                return keyword.keyword.lower() in text
+                return keyword.keyword in text if keyword.case_sensitive else keyword.keyword.casefold() in text.casefold()
         except re.error as e:
             logger.error(f"正则表达式错误: {keyword.keyword}, 错误: {e}")
             return False
@@ -87,7 +88,7 @@ class RegexReplacer:
         # 按优先级排序（数字越小优先级越高）
         sorted_rules = sorted(
             [rule for rule in replace_rules if rule.is_active],
-            key=lambda x: x.priority
+            key=lambda x: (x.priority, x.id or 0)
         )
         
         processed_text = text
@@ -104,6 +105,8 @@ class RegexReplacer:
     def _apply_single_replacement(self, text: str, rule: ReplaceRule) -> str:
         """应用单个替换规则"""
         try:
+            if not rule.is_regex:
+                return text.replace(rule.pattern, rule.replacement)
             pattern = re.compile(rule.pattern, re.MULTILINE | re.DOTALL)
             replaced_text = pattern.sub(rule.replacement, text)
             
@@ -139,9 +142,6 @@ class MessageProcessor:
         Returns:
             Optional[str]: 处理后的文本，如果应该过滤则返回None
         """
-        if not text:
-            return text
-        
         # 关键词过滤
         if keywords and not self.keyword_filter.should_forward(text, keywords):
             return None

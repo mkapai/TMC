@@ -39,7 +39,7 @@ const menuItems: any[] = [
     label: '仪表板',
     path: '/dashboard',
     title: '📊 仪表板',
-    description: '消息审核与多目标投递概览',
+    description: '消息采集与发送概览',
     group: 'overview',
   },
   
@@ -65,18 +65,18 @@ const menuItems: any[] = [
       {
         key: '/rules',
         icon: <SettingOutlined />,
-        label: '转发规则',
+        label: '采集规则',
         path: '/rules',
-        title: '⚙️ 转发规则',
-        description: '配置和管理消息转发规则',
+        title: '⚙️ 采集规则',
+        description: '配置和管理消息采集规则',
       },
       {
         key: '/messages',
         icon: <MessageOutlined />,
-        label: '消息队列',
+        label: '消息列表',
         path: '/messages',
-        title: '消息队列',
-        description: '审核消息并查看每个目标的投递状态',
+        title: '消息列表',
+        description: '查询、分类、编辑和发送采集消息',
       },
       {
         key: '/delivery-targets',
@@ -269,7 +269,7 @@ const MainLayout: React.FC = () => {
       }
     }
     
-    return { title: '仪表板', description: '消息审核与多目标投递概览' };
+    return { title: '仪表板', description: '消息采集与发送概览' };
   };
 
   const currentPageInfo = getCurrentPageInfo();

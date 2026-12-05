@@ -5,6 +5,8 @@ export interface MessageFilters {
   status?: string;
   rule_id?: number;
   source_chat_id?: string;
+  client_id?: string;
+  category_id?: number;
   message_type?: string;
   search?: string;
   start_date?: string;
@@ -29,6 +31,7 @@ export const messagesApi = {
     messages: QueuedMessage[];
     pagination: { page: number; page_size: number; total: number };
   }>(base, filters as Record<string, unknown>),
+  sources: async () => (await api.get<{ sources: { id: string; name: string; client_id: string }[] }>(base + '/sources')).sources,
   stats: async (): Promise<QueueStats> => {
     const response = await api.get<{ success: boolean; stats: QueueStats }>(`${base}/stats`);
     return response.stats;

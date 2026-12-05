@@ -25,11 +25,11 @@ const IntegratedDashboard: React.FC = () => {
 
   return <div style={{ padding: 24 }}>
     <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 20 }}>
-      <div><Title level={2} style={{ margin: 0 }}>投递概览</Title><Text type="secondary">实时消息队列与目标投递状态</Text></div>
-      <Button type="primary" icon={<ArrowRightOutlined />} onClick={() => navigate('/messages')}>查看消息队列</Button>
+      <div><Title level={2} style={{ margin: 0 }}>投递概览</Title><Text type="secondary">实时消息列表与目标投递状态</Text></div>
+      <Button type="primary" icon={<ArrowRightOutlined />} onClick={() => navigate('/messages')}>查看消息列表</Button>
     </Space>
     <Row gutter={[16, 16]}>
-      <Col xs={12} md={6}><div style={statStyle}><Statistic loading={isLoading} title="待审核" value={data?.pending_review || 0} prefix={<ClockCircleOutlined />} /></div></Col>
+      <Col xs={12} md={6}><div style={statStyle}><Statistic loading={isLoading} title="已采集" value={data?.pending_review || 0} prefix={<ClockCircleOutlined />} /></div></Col>
       <Col xs={12} md={6}><div style={statStyle}><Statistic loading={isLoading} title="待发送" value={data?.queued || 0} prefix={<SendOutlined />} /></div></Col>
       <Col xs={12} md={6}><div style={statStyle}><Statistic loading={isLoading} title="发送中" value={data?.sending || 0} /></div></Col>
       <Col xs={12} md={6}><div style={statStyle}><Statistic loading={isLoading} title="部分成功" value={data?.partially_sent || 0} /></div></Col>

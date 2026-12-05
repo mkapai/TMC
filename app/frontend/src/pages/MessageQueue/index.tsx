@@ -5,12 +5,14 @@ import {
 } from 'antd';
 import type { UploadFile } from 'antd';
 import {
-  CheckOutlined, DeleteOutlined, EditOutlined, EyeOutlined, FileOutlined, ReloadOutlined, SendOutlined,
-  StopOutlined, UndoOutlined, UploadOutlined,
+  DeleteOutlined, EditOutlined, EyeOutlined, FileOutlined, ReloadOutlined, SendOutlined,
+  UndoOutlined, UploadOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 
+import { CategoryManager, AssignCategories, useCategories } from './Categories';
+import { TelegramTargetPicker } from './TelegramTargetPicker';
 import { deliveryTargetsApi } from '../../services/deliveryTargets';
 import { messagesApi, type MessageFilters } from '../../services/messages';
 import type { MessageResource, QueuedMessage, QueueMessageStatus } from '../../types/delivery';
@@ -23,8 +25,8 @@ const { Title, Text, Paragraph, Link } = Typography;
 
 const statusLabels: Record<QueueMessageStatus, { text: string; color: string }> = {
   ingesting: { text: '摄取中', color: 'processing' },
-  ingest_failed: { text: '摄取失败', color: 'error' },
-  pending_review: { text: '待审核', color: 'gold' },
+  ingest_failed: { text: '下载失败', color: 'error' },
+  pending_review: { text: '已采集', color: 'gold' },
   queued: { text: '待发送', color: 'blue' },
   sending: { text: '发送中', color: 'processing' },
   partially_sent: { text: '部分成功', color: 'orange' },
@@ -166,6 +168,9 @@ const MessageQueuePage: React.FC = () => {
     queryFn: () => messagesApi.list(filters),
     refetchInterval: query => query.state.data?.messages.some(row => row.status === 'ingesting') ? 5000 : false,
   });
+  const categories = useCategories();
+  const [assignRow, setAssignRow] = useState<QueuedMessage>();
+  const sources = useQuery({ queryKey: ['message-sources'], queryFn: messagesApi.sources });
   const targetsQuery = useQuery({ queryKey: ['delivery-targets'], queryFn: deliveryTargetsApi.list });
   const detailQuery = useQuery({
     queryKey: ['message', detailId],
@@ -188,6 +193,7 @@ const MessageQueuePage: React.FC = () => {
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['messages'] });
     queryClient.invalidateQueries({ queryKey: ['message', detailId] });
+    queryClient.invalidateQueries({ queryKey: ['message-sources'] });
     queryClient.invalidateQueries({ queryKey: ['queue-stats'] });
   };
   const openMessage = (id: number, edit = false) => {
@@ -210,7 +216,7 @@ const MessageQueuePage: React.FC = () => {
     mutationFn: async ({ values, push }: { values: { text: string; target_ids: number[] }; push: boolean }) => {
       await messagesApi.edit(detailId!, {
         text: values.text,
-        target_ids: values.target_ids,
+        target_ids: values.target_ids || [],
         remove_resource_ids: removedResourceIds,
         files: newFiles
           .map(file => file.originFileObj)
@@ -230,6 +236,7 @@ const MessageQueuePage: React.FC = () => {
   const submitEdit = async (push: boolean) => {
     try {
       const values = await form.validateFields();
+      if (push && !values.target_ids?.length) { form.setFields([{ name: "target_ids", errors: ["请选择发送目标"] }]); return; }
       save.mutate({ values, push });
     } catch {
       // Form.Item renders field-level validation feedback.
@@ -256,6 +263,7 @@ const MessageQueuePage: React.FC = () => {
 
   const columns = [
     { title: '状态', dataIndex: 'status', width: 100, render: (value: QueueMessageStatus) => <Tag color={statusLabels[value]?.color}>{statusLabels[value]?.text || value}</Tag> },
+    { title: '分类', width: 160, render: (_: unknown, row: QueuedMessage) => <>{row.status === 'ingest_failed' && <Tag color="red">下载失败</Tag>}{row.categories.map(c => <Tag key={c.id}>{c.name}</Tag>)}</> },
     { title: '规则', dataIndex: 'rule_name', width: 150 },
     { title: '来源', width: 190, render: (_: unknown, row: QueuedMessage) => <div>{row.source_chat_name || row.source_chat_id}<br /><Text type="secondary">#{row.source_message_id}</Text></div> },
     { title: '类型', dataIndex: 'message_type', width: 90, render: (value: string) => value === 'album' ? '相册' : value },
@@ -267,9 +275,8 @@ const MessageQueuePage: React.FC = () => {
       render: (_: unknown, row: QueuedMessage) => (
         <Space size="small">
           <Button size="small" onClick={() => openMessage(row.id)}>详情</Button>
-          {isMessageEditable(row) && <Button size="small" icon={<EditOutlined />} onClick={() => openMessage(row.id, true)}>编辑</Button>}
-          {row.status === 'pending_review' && <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => action.mutate({ id: row.id, kind: 'approve' })}>批准</Button>}
-          {row.status === 'pending_review' && <Button size="small" icon={<StopOutlined />} onClick={() => action.mutate({ id: row.id, kind: 'reject' })}>拒绝</Button>}
+          {isMessageEditable(row) && <Button size="small" icon={<EditOutlined />} onClick={() => openMessage(row.id, true)}>编辑 / 发送</Button>}
+          <Button size="small" onClick={() => setAssignRow(row)}>分类</Button>
           {['failed', 'partially_sent', 'ingest_failed'].includes(row.status) && <Button size="small" icon={<ReloadOutlined />} onClick={() => action.mutate({ id: row.id, kind: 'retry' })}>重试</Button>}
           {row.status !== 'sending' && <Button size="small" danger icon={<DeleteOutlined />} onClick={() => confirmDelete(row.id)} />}
         </Space>
@@ -306,19 +313,26 @@ const MessageQueuePage: React.FC = () => {
   return (
     <div style={{ padding: 24 }}>
       <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 16 }}>
-        <Title level={2} style={{ margin: 0 }}>消息队列</Title>
-        <Button icon={<ReloadOutlined />} onClick={() => refresh()}>刷新</Button>
+        <Title level={2} style={{ margin: 0 }}>消息列表</Title>
+        <Space><CategoryManager /><Button icon={<ReloadOutlined />} onClick={() => refresh()}>刷新</Button></Space>
       </Space>
+      {assignRow && <AssignCategories key={assignRow.id} row={assignRow} onClose={() => setAssignRow(undefined)} />}
       <Form layout="inline" style={{ marginBottom: 16 }}>
+        <Form.Item><Select allowClear showSearch optionFilterProp="label" placeholder="采集来源" style={{ width: 240 }}
+          options={sources.data?.map(s => ({ value: JSON.stringify([s.client_id, s.id]), label: s.name + ' · ' + s.client_id }))}
+          onChange={key => { const [client_id, source_chat_id] = key ? JSON.parse(key) : []; setFilters(v => ({ ...v, client_id, source_chat_id, page: 1 })); }} /></Form.Item>
+        <Form.Item><Select allowClear placeholder="分类" style={{ width: 160 }}
+          value={filters.category_id || (filters.status === 'ingest_failed' ? 'failed-media' : undefined)}
+          options={[{ value: 'failed-media', label: '下载失败（系统）' }, ...(categories.data || []).map(c => ({ value: c.id, label: c.name }))]}
+          onChange={id => setFilters(v => ({ ...v, category_id: typeof id === 'number' ? id : undefined,
+            status: id === 'failed-media' ? 'ingest_failed' : v.status === 'ingest_failed' ? undefined : v.status, page: 1 }))} /></Form.Item>
         <Form.Item><Input.Search allowClear placeholder="关键词、来源或发送者" onSearch={search => setFilters(value => ({ ...value, search, page: 1 }))} /></Form.Item>
-        <Form.Item><Select allowClear placeholder="状态" style={{ width: 130 }} onChange={status => setFilters(value => ({ ...value, status, page: 1 }))} options={Object.entries(statusLabels).map(([value, item]) => ({ value, label: item.text }))} /></Form.Item>
+        <Form.Item><Select allowClear placeholder="状态" value={filters.status} style={{ width: 130 }} onChange={status => setFilters(value => ({ ...value, status, page: 1 }))} options={Object.entries(statusLabels).map(([value, item]) => ({ value, label: item.text }))} /></Form.Item>
         <Form.Item><Select allowClear placeholder="消息类型" style={{ width: 130 }} onChange={message_type => setFilters(value => ({ ...value, message_type, page: 1 }))} options={['text', 'album', 'photo', 'video', 'document', 'audio', 'voice', 'sticker', 'animation', 'webpage'].map(value => ({ value, label: value === 'album' ? '相册' : value }))} /></Form.Item>
         <Form.Item><DatePicker.RangePicker onChange={dates => setFilters(value => ({ ...value, page: 1, start_date: dates?.[0]?.startOf('day').toISOString(), end_date: dates?.[1]?.endOf('day').toISOString() }))} /></Form.Item>
       </Form>
       {selected.length > 0 && <Space style={{ marginBottom: 12 }}>
         <Text>已选择 {selected.length} 条</Text>
-        <Button onClick={() => bulk.mutate('approve')}>批量批准</Button>
-        <Button onClick={() => bulk.mutate('reject')}>批量拒绝</Button>
         <Button onClick={() => bulk.mutate('retry')}>批量重试</Button>
         <Button danger onClick={() => Modal.confirm({ title: '批量删除消息？', content: '缓存资源和公开链接也会被删除。', okButtonProps: { danger: true }, onOk: () => bulk.mutateAsync('delete') })}>批量删除</Button>
       </Space>}
@@ -332,11 +346,11 @@ const MessageQueuePage: React.FC = () => {
             <Descriptions.Item label="来源">{detail.source_chat_name || detail.source_chat_id}</Descriptions.Item>
             <Descriptions.Item label="消息 ID">{detail.source_message_id}</Descriptions.Item>
             <Descriptions.Item label="发送者">{detail.sender_name || detail.sender_username || detail.sender_id || '-'}</Descriptions.Item>
-            <Descriptions.Item label="模式">{detail.delivery_mode === 'manual' ? '人工审核' : '自动发送'}</Descriptions.Item>
           </Descriptions>
           {editing ? <Form form={form} layout="vertical" style={{ marginTop: 20 }}>
             <Form.Item label="最终文本" name="text"><Input.TextArea rows={8} /></Form.Item>
-            <Form.Item label="发送目标" name="target_ids" rules={[{ required: true, type: 'array', min: 1, message: '至少选择一个目标' }]}><Select mode="multiple" options={messageTargetOptions(targetsQuery.data || [], detail.available_target_ids)} /></Form.Item>
+            <Form.Item label="发送目标" name="target_ids"><Select mode="multiple" options={messageTargetOptions(targetsQuery.data || [])} /></Form.Item>
+            <TelegramTargetPicker targets={targetsQuery.data || []} onSelect={id => form.setFieldValue('target_ids', [...new Set([...(form.getFieldValue('target_ids') || []), id])])} />
             <Title level={5}>现有附件 · {detail.resources.length}</Title>
             {detail.resources.length ? <AlbumPreview resources={detail.resources} editing removedIds={removedResourceIds} onToggleRemove={toggleResourceRemoval} /> : <Text type="secondary">无附件</Text>}
             <Space align="baseline" style={{ marginTop: 20 }}>
@@ -348,7 +362,7 @@ const MessageQueuePage: React.FC = () => {
             </Upload>
             <Space style={{ marginTop: 16 }}>
               <Button onClick={() => submitEdit(false)} loading={save.isPending}>保存</Button>
-              <Button type="primary" icon={<SendOutlined />} onClick={() => submitEdit(true)} loading={save.isPending}>保存并推送</Button>
+              <Button type="primary" icon={<SendOutlined />} disabled={detail.status === "ingest_failed"} onClick={() => submitEdit(true)} loading={save.isPending}>保存并推送</Button>
             </Space>
           </Form> : <div style={{ marginTop: 20 }}><Text strong>最终文本</Text><Paragraph style={{ whiteSpace: 'pre-wrap', marginTop: 8 }}>{detail.processed_text || '(空)'}</Paragraph></div>}
           {detail.error_message && <Paragraph type="danger">{detail.error_message}</Paragraph>}

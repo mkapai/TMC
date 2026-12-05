@@ -9,7 +9,7 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 LEGACY_REVISION = "20251021_add_notification_types_to_rules"
 PIPELINE_REVISION = "20260815_message_delivery_pipeline"
-HEAD_REVISION = "20260827_cleanup_rule_targets"
+HEAD_REVISION = "20261205_message_categories"
 
 
 def _run_alembic(database: Path, revision: str) -> None:
@@ -27,7 +27,7 @@ def _run_alembic(database: Path, revision: str) -> None:
     )
 
 
-def test_legacy_rule_is_migrated_to_automatic_telegram_target(tmp_path):
+def test_legacy_rule_becomes_collection_rule_with_reusable_telegram_target(tmp_path):
     database = tmp_path / "legacy.db"
     _run_alembic(database, LEGACY_REVISION)
 
@@ -70,18 +70,18 @@ def test_legacy_rule_is_migrated_to_automatic_telegram_target(tmp_path):
         ).fetchone()[0]
 
     assert revision == HEAD_REVISION
-    assert rule[1] == "auto"
+    assert rule[1] == "manual"
     assert target[1] == "telegram"
     assert json.loads(target[2]) == {
         "client_id": "account-a",
         "chat_id": "-2002",
         "chat_name": "archive",
     }
-    assert binding == (rule[0], target[0])
+    assert binding is None
     assert delivery_indexes["ix_delivery_jobs_delivery_id"] == 1
     assert "target_chat_id" not in columns
     assert "target_chat_name" not in columns
-    assert {"queued_messages", "message_resources", "delivery_jobs"} <= tables
+    assert {"queued_messages", "message_resources", "delivery_jobs", "message_categories", "message_category_members"} <= tables
     assert not {
         "message_logs",
         "media_files",

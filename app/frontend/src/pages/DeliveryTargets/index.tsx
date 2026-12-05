@@ -64,9 +64,8 @@ const DeliveryTargetsPage: React.FC = () => {
       { title: '名称', dataIndex: 'name' },
       { title: '类型', dataIndex: 'target_type', width: 110, render: value => <Tag color={value === 'telegram' ? 'blue' : 'green'}>{value}</Tag> },
       { title: '地址', render: (_: unknown, row: DeliveryTarget) => row.target_type === 'telegram' ? `${row.config.client_id} / ${row.config.chat_id}` : row.config.url },
-      { title: '关联规则', dataIndex: 'rule_count', width: 100 },
       { title: '启用', dataIndex: 'is_active', width: 90, render: (active: boolean, row: DeliveryTarget) => <Switch checked={active} loading={toggle.isPending} onChange={value => toggle.mutate({ id: row.id, active: value })} /> },
-      { title: '操作', width: 230, render: (_: unknown, row: DeliveryTarget) => <Space><Button size="small" onClick={() => test.mutate(row.id)} loading={test.isPending}>测试</Button><Button size="small" icon={<EditOutlined />} onClick={() => { setEditing(row); setOpen(true); }}>编辑</Button><Button size="small" danger icon={<DeleteOutlined />} onClick={() => Modal.confirm({ title: '删除发送目标？', content: `目标已关联 ${row.rule_count} 条规则，删除后会解除这些绑定。`, okButtonProps: { danger: true }, onOk: () => remove.mutateAsync(row.id) })} /></Space> },
+      { title: '操作', width: 230, render: (_: unknown, row: DeliveryTarget) => <Space><Button size="small" onClick={() => test.mutate(row.id)} loading={test.isPending}>测试</Button><Button size="small" icon={<EditOutlined />} onClick={() => { setEditing(row); setOpen(true); }}>编辑</Button><Button size="small" danger icon={<DeleteOutlined />} onClick={() => Modal.confirm({ title: '删除发送目标？', okButtonProps: { danger: true }, onOk: () => remove.mutateAsync(row.id) })} /></Space> },
     ]} />
 
     <Modal title={editing ? '编辑发送目标' : '新增发送目标'} open={open} onCancel={() => setOpen(false)} onOk={() => form.submit()} confirmLoading={save.isPending} destroyOnClose>
