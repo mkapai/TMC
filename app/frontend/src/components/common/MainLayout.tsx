@@ -14,6 +14,8 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import {
   DashboardOutlined,
+  LinkOutlined,
+  ApiOutlined,
   SettingOutlined,
   MessageOutlined,
   TeamOutlined,
@@ -79,6 +81,14 @@ const menuItems: any[] = [
         description: '查询、分类、编辑和发送采集消息',
       },
       {
+        key: '/external-categories',
+        icon: <LinkOutlined />,
+        label: '外链分类',
+        path: '/external-categories',
+        title: '外链分类',
+        description: '管理分类和公开预览链接',
+      },
+      {
         key: '/delivery-targets',
         icon: <SendOutlined />,
         label: '发送目标',
@@ -107,6 +117,14 @@ const menuItems: any[] = [
         path: '/clients',
         title: '🤖 客户端',
         description: '管理Telegram客户端实例',
+      },
+      {
+        key: '/proxies',
+        icon: <ApiOutlined />,
+        label: '代理管理',
+        path: '/proxies',
+        title: '代理管理',
+        description: '管理 Telegram 客户端使用的代理',
       },
       {
         key: '/settings',

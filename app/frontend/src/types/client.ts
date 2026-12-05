@@ -19,6 +19,7 @@ export interface UserInfo {
 }
 
 export interface AddClientRequest {
+    proxy_id?: number | null;
   client_id: string;
   client_type: 'user' | 'bot';
   api_id?: string;

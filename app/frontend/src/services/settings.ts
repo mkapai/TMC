@@ -8,12 +8,6 @@ export interface BotSettings {
   phone_number: string;
   admin_user_ids: string;
   session_name?: string;
-  enable_proxy: boolean;
-  proxy_type: 'socks5' | 'socks4' | 'http';
-  proxy_host: string;
-  proxy_port: number;
-  proxy_username?: string;
-  proxy_password?: string;
   log_level: string;
   enable_log_cleanup: boolean;
   log_retention_days: number;
@@ -22,32 +16,6 @@ export interface BotSettings {
   public_base_url: string;
   resource_cache_max_gb: number;
   public_resource_ttl_days: number;
-}
-
-export interface ProxyTestRequest {
-  type: 'socks5' | 'socks4' | 'http';
-  host: string;
-  port: number;
-  username?: string;
-  password?: string;
-}
-
-export interface ProxyTestResponse {
-  success: boolean;
-  message: string;
-  latency_ms?: number;
-  tcp_latency_ms?: number;
-  tg_latency_ms?: number;
-  details?: {
-    latency?: number;
-    external_ip?: string;
-    proxy_info?: {
-      type: string;
-      host: string;
-      port: number;
-      auth: boolean;
-    };
-  };
 }
 
 export interface TelegramLoginRequest {
@@ -131,12 +99,6 @@ export const settingsApi = {
       console.error('保存设置失败:', error);
       throw error;
     }
-  },
-
-  // 测试代理
-  testProxy: async (proxyConfig: ProxyTestRequest): Promise<ProxyTestResponse> => {
-    const response = await api.post<ProxyTestResponse>(API_ROUTES.settings.testProxy, proxyConfig);
-    return response;
   },
 
   // Telegram登录流程

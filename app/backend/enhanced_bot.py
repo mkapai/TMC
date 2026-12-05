@@ -82,6 +82,8 @@ class EnhancedTelegramBot:
                             if db_client.client_type == 'bot':
                                 config_data = {
                                     'bot_token': db_client.bot_token,
+                                    'api_id': db_client.api_id,
+                                    'api_hash': db_client.api_hash,
                                     'admin_user_id': db_client.admin_user_id
                                 }
                             elif db_client.client_type == 'user':

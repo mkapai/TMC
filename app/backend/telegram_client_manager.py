@@ -18,7 +18,7 @@ from config import Config
 from database import db_manager, get_db
 from models import ForwardRule, get_local_now
 from filters import KeywordFilter, RegexReplacer
-from proxy_utils import get_proxy_manager
+from services.telegram_proxies import client_proxy
 from log_manager import get_logger
 
 logger = logging.getLogger(__name__)
@@ -201,6 +201,7 @@ class TelegramClientManager:
         self.thread: Optional[threading.Thread] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.running = False
+        self.active_proxy_id = None
         self.connected = False
         self.user_info = None
         self._chats_lock = threading.Lock()
@@ -500,7 +501,7 @@ class TelegramClientManager:
                     self.logger.error(f"❌ Telegram 服务器连接失败: {error_msg}")
                     self.logger.error("💡 可能的解决方案:")
                     self.logger.error("   1. 检查网络连接是否正常")
-                    self.logger.error("   2. 检查系统设置中的代理配置是否正确（如果需要代理）")
+                    self.logger.error("   2. 检查客户端关联的代理配置是否正确（如果需要代理）")
                     self.logger.error("   3. 尝试删除 session 文件后重新登录")
                     self.logger.error("   4. 稍后再试，可能是 Telegram 服务器暂时不可用")
                     raise Exception(f"Telegram 服务器连接失败，请检查网络和代理设置: {error_msg}")
@@ -627,18 +628,8 @@ class TelegramClientManager:
     async def _create_client(self):
         """创建Telegram客户端"""
         try:
-            # 获取代理配置
-            proxy_manager = get_proxy_manager()
-            proxy_config = proxy_manager.get_telethon_proxy()
-            proxy_info = proxy_manager.get_proxy_info()
-            if proxy_config:
-                self.logger.info(
-                    f"🌐 Telethon 使用代理: {proxy_info['type']}://"
-                    f"{proxy_info['host']}:{proxy_info['port']}"
-                )
-            else:
-                self.logger.info("🌐 Telethon 使用直连")
-            
+            self.active_proxy_id, proxy_config = await client_proxy(self.client_id)
+
             # 会话文件路径
             session_name = f"{Config.SESSIONS_DIR}/{self.client_type}_{self.client_id}"
             session_file = f"{session_name}.session"
@@ -1799,12 +1790,12 @@ class MultiClientManager:
         
         # 存储客户端特定配置
         if config_data:
+            client.api_id = config_data.get('api_id')
+            client.api_hash = config_data.get('api_hash')
             if client_type == 'bot':
                 client.bot_token = config_data.get('bot_token')
                 client.admin_user_id = config_data.get('admin_user_id')
             elif client_type == 'user':
-                client.api_id = config_data.get('api_id')
-                client.api_hash = config_data.get('api_hash')
                 client.phone = config_data.get('phone')
         
         self.clients[client_id] = client

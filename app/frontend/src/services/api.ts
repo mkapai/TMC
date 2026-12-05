@@ -44,7 +44,7 @@ const createApiClient = (): AxiosInstance => {
         config.headers.Authorization = `Bearer ${token}`;
       }
       
-      console.log(`[API] ${config.method?.toUpperCase()} ${config.url}`, config.data);
+      console.log(`[API] ${config.method?.toUpperCase()} ${config.url}`);
       return config;
     },
     (error) => {

@@ -8,7 +8,13 @@ Telegram客户端管理API路由
 
 import asyncio
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+from database import get_db
+from models import TelegramClient
+from services.telegram_proxies import reserve_proxy
 from fastapi.responses import JSONResponse
 from log_manager import get_logger
 from api.dependencies import get_enhanced_bot
@@ -106,6 +112,7 @@ async def list_clients():
                             "thread_alive": False,
                             "auto_start": db_client.auto_start
                         }
+                    clients_status[db_client.client_id]['proxy_id'] = db_client.proxy_id
                 break
                         
         except Exception as db_error:
@@ -204,56 +211,25 @@ async def add_client(request: Request):
         
         enhanced_bot = get_enhanced_bot()
         if enhanced_bot:
-            # 传递配置参数给客户端管理器
-            client = enhanced_bot.multi_client_manager.add_client_with_config(
-                client_id, 
-                client_type,
-                config_data=data  # 传递完整的配置数据
-            )
-            
-            # 保存客户端到数据库
-            try:
-                from models import TelegramClient
-                from database import get_db
-                from sqlalchemy import select
-                
-                logger.info(f"🔍 准备保存客户端到数据库:")
-                logger.info(f"   - client_id: {client_id}")
-                logger.info(f"   - client_type: {client_type}")
-                logger.info(f"   - api_id: {data.get('api_id')}")
-                logger.info(f"   - api_hash: {'***' if data.get('api_hash') else None}")
-                logger.info(f"   - phone: {data.get('phone')}")
-                
-                async for db in get_db():
-                    # 检查是否已存在
-                    result = await db.execute(
-                        select(TelegramClient).where(TelegramClient.client_id == client_id)
-                    )
-                    db_client = result.scalar_one_or_none()
-                    
-                    if not db_client:
-                        # 创建新记录
-                        db_client = TelegramClient(
-                            client_id=client_id,
-                            client_type=client_type,
-                            api_id=data.get('api_id'),  # 用户和Bot客户端都可以有api_id
-                            api_hash=data.get('api_hash'),  # 用户和Bot客户端都可以有api_hash
-                            phone=data.get('phone') if client_type == 'user' else None,
-                            bot_token=data.get('bot_token') if client_type == 'bot' else None,
-                            admin_user_id=data.get('admin_user_id') if client_type == 'bot' else None,
-                            auto_start=False  # 默认不自动启动
-                        )
-                        db.add(db_client)
-                        await db.commit()
-                        logger.info(f"✅ 客户端 {client_id} 已保存到数据库")
-                    else:
-                        logger.info(f"💡 客户端 {client_id} 已存在，跳过保存")
-                    break
-            except Exception as db_error:
-                logger.error(f"❌ 保存客户端到数据库失败: {db_error}")
-                import traceback
-                logger.error(traceback.format_exc())
-            
+            from sqlalchemy import select
+            async for db in get_db():
+                proxy_id = data.get("proxy_id")
+                if proxy_id is not None and (type(proxy_id) is not int or not await reserve_proxy(db, proxy_id)):
+                    return JSONResponse({"success": False, "message": "代理不存在"}, status_code=400)
+                if await db.scalar(select(TelegramClient.id).where(TelegramClient.client_id == client_id)):
+                    return JSONResponse({"success": False, "message": "客户端 ID 已存在"}, status_code=409)
+                db.add(TelegramClient(
+                    client_id=client_id, client_type=client_type, proxy_id=proxy_id,
+                    api_id=data.get('api_id'), api_hash=data.get('api_hash'),
+                    phone=data.get('phone') if client_type == 'user' else None,
+                    bot_token=data.get('bot_token') if client_type == 'bot' else None,
+                    admin_user_id=data.get('admin_user_id') if client_type == 'bot' else None,
+                    auto_start=False,
+                ))
+                await db.commit()
+                break
+            enhanced_bot.multi_client_manager.add_client_with_config(client_id, client_type, config_data=data)
+
             # 如果是用户客户端，需要验证码登录流程
             if client_type == 'user':
                 return JSONResponse(content={
@@ -278,6 +254,22 @@ async def add_client(request: Request):
             "success": False,
             "message": f"添加客户端失败: {str(e)}"
         }, status_code=500)
+
+
+class ClientProxyUpdate(BaseModel):
+    proxy_id: int | None
+
+
+@router.put("/{client_id}/proxy")
+async def set_client_proxy(client_id: str, payload: ClientProxyUpdate, db: AsyncSession = Depends(get_db)):
+    if not await reserve_proxy(db, payload.proxy_id):
+        raise HTTPException(404, "代理不存在")
+    result = await db.execute(update(TelegramClient).where(TelegramClient.client_id == client_id)
+                              .values(proxy_id=payload.proxy_id))
+    if not result.rowcount:
+        raise HTTPException(404, "客户端不存在")
+    await db.commit()
+    return {"success": True}
 
 
 @router.post("/{client_id}/start")

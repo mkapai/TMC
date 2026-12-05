@@ -172,6 +172,18 @@ class UserSession(Base):
     def __repr__(self):
         return f"<UserSession(id={self.id}, user_id={self.user_id})>"
 
+class TelegramProxy(Base):
+    __tablename__ = "telegram_proxies"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(100), nullable=False)
+    protocol = Column(String(10), nullable=False)
+    host = Column(String(255), nullable=False)
+    port = Column(Integer, nullable=False)
+    username = Column(String(255))
+    encrypted_password = Column(Text)
+
+
 class TelegramClient(Base):
     """Telegram客户端配置模型"""
     __tablename__ = 'telegram_clients'
@@ -180,6 +192,8 @@ class TelegramClient(Base):
     client_id = Column(String(100), unique=True, nullable=False, comment='客户端ID')
     client_type = Column(String(20), nullable=False, comment='客户端类型: user/bot')
     
+    proxy_id = Column(Integer, ForeignKey('telegram_proxies.id', ondelete='RESTRICT'), index=True)
+
     # 机器人客户端配置
     bot_token = Column(String(500), comment='机器人Token')
     admin_user_id = Column(String(50), comment='管理员用户ID')
@@ -273,6 +287,7 @@ class DatabaseHelper:
             'replace_rules',
             'user_sessions',
             'telegram_clients',
+            'telegram_proxies',
             'bot_settings',
             'users',
             'delivery_targets',

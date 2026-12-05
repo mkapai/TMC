@@ -14,7 +14,7 @@ from pathlib import Path
 
 # 导入API路由
 from api.routes import (
-    auth, categories, chats, clients, dashboard, delivery_targets, messages,
+    auth, proxies, categories, chats, clients, dashboard, delivery_targets, messages,
     public_resources, rules, settings, system, users,
 )
 
@@ -201,6 +201,7 @@ app.include_router(users.router, prefix="/api/users", tags=["用户管理"])
 app.include_router(system.router, prefix="/api/system", tags=["系统管理"])
 app.include_router(rules.router, prefix="/api/rules", tags=["采集规则"])
 app.include_router(chats.router, prefix="/api/chats", tags=["聊天管理"])
+app.include_router(proxies.router, prefix="/api/proxies", tags=["代理管理"])
 app.include_router(clients.router, prefix="/api/clients", tags=["客户端管理"])
 app.include_router(settings.router, prefix="/api/settings", tags=["系统设置"])
 app.include_router(dashboard.router, prefix="/api/dashboard", tags=["仪表板"])

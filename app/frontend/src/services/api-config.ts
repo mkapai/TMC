@@ -36,7 +36,6 @@ export const API_ROUTES = {
   clients: { base: `${API_BASE}/clients`, list: `${API_BASE}/clients`, create: `${API_BASE}/clients` },
   settings: {
     base: `${API_BASE}/settings`, get: `${API_BASE}/settings`, save: `${API_BASE}/settings`,
-    testProxy: `${API_BASE}/settings/test-proxy`,
     telegram: {
       login: `${API_BASE}/telegram/login`, logout: `${API_BASE}/telegram/logout`,
       status: `${API_BASE}/telegram/status`, testCredentials: `${API_BASE}/telegram/test-credentials`,

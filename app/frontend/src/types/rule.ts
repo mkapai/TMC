@@ -156,6 +156,7 @@ export interface RuleFilters {
 
 // 客户端相关类型
 export interface TelegramClient {
+    proxy_id?: number | null;
   client_id: string;
   client_type: 'user' | 'bot';
   running: boolean;

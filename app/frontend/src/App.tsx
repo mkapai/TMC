@@ -27,6 +27,8 @@ import LoginPage from './pages/Login/index';
 import ContainerLogs from './pages/ContainerLogs/index';
 import ProfilePage from './pages/Profile/index';
 import MessageQueuePage from './pages/MessageQueue/index';
+import ProxyManagement from './pages/ProxyManagement';
+import ExternalCategoriesPage from './pages/ExternalCategories';
 import DeliveryTargetsPage from './pages/DeliveryTargets/index';
 
 // Styles
@@ -92,8 +94,10 @@ const AppContent: React.FC = () => {
                 <Route path="dashboard" element={<Dashboard />} />
                 <Route path="rules/*" element={<RulesPage />} />
                 <Route path="messages" element={<MessageQueuePage />} />
+                <Route path="external-categories" element={<ExternalCategoriesPage />} />
                 <Route path="delivery-targets" element={<DeliveryTargetsPage />} />
                 <Route path="chats" element={<ChatsPage />} />
+                <Route path="proxies" element={<ProxyManagement />} />
                 <Route path="clients" element={<ClientManagement />} />
                 <Route path="users" element={<UserManagement />} />
                 <Route path="settings" element={<SettingsPage />} />

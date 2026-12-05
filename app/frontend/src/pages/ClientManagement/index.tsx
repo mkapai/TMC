@@ -31,6 +31,7 @@ import {
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ClientLoginModal } from './ClientLoginModal';
+import { proxiesApi } from '../../services/proxies';
 import { clientsApi } from '../../services/clients';
 import { useThemeContext } from '../../theme';
 import type { AddClientRequest, ApiError } from '../../types/client';
@@ -39,6 +40,7 @@ const { Title, Text } = Typography;
 const { Option } = Select;
 
 interface ClientInfo {
+  proxy_id?: number | null;
   client_id: string;
   client_type: 'user' | 'bot';
   running: boolean;
@@ -65,6 +67,21 @@ const ClientManagement: React.FC = () => {
   const [selectedClientType, setSelectedClientType] = useState<'user' | 'bot'>('user');
   const [form] = Form.useForm();
   const queryClient = useQueryClient();
+
+  const proxies = useQuery({ queryKey: ['proxies'], queryFn: proxiesApi.list });
+  const proxyOptions = [
+    { value: 0, label: '直连' },
+    ...(proxies.data || []).map(p => ({ value: p.id, label: p.name })),
+  ];
+  const bindProxy = useMutation({
+    mutationFn: ({ id, proxy }: { id: string; proxy: number }) => proxiesApi.bind(id, proxy || null),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      queryClient.invalidateQueries({ queryKey: ['proxies'] });
+      message.success('代理已保存，下次启动或登录时生效');
+    },
+    onError: (error: Error) => message.error(error.message),
+  });
 
   // 获取客户端列表
   const { data: clientsData, isLoading, refetch } = useQuery({
@@ -235,6 +252,13 @@ const ClientManagement: React.FC = () => {
           <Text strong>{text}</Text>
         </Space>
       ),
+    },
+    {
+      title: '连接代理',
+      key: 'proxy',
+      render: (_: unknown, row: ClientInfo) => <Select aria-label={row.client_id + ' 的代理'} style={{ minWidth: 120 }}
+        value={row.proxy_id || 0} options={proxyOptions} loading={proxies.isLoading}
+        onChange={proxy => bindProxy.mutate({ id: row.client_id, proxy })} />,
     },
     {
       title: '类型',
@@ -501,6 +525,10 @@ const ClientManagement: React.FC = () => {
             <Input placeholder="例如: user1, bot1, main_user2" />
           </Form.Item>
           
+          <Form.Item label="连接代理" name="proxy_id">
+            <Select allowClear placeholder="直连" options={proxyOptions.slice(1)} />
+          </Form.Item>
+
           <Form.Item
             name="client_type"
             label="客户端类型"

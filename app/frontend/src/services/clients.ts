@@ -22,6 +22,7 @@ export const clientsApi = {
 
   // 添加客户端
   addClient: async (data: { 
+    proxy_id?: number | null;
     client_id: string; 
     client_type: 'user' | 'bot';
     // 机器人客户端字段

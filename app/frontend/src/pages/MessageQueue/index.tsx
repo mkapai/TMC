@@ -11,8 +11,8 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 
-import { CategoryManager, AssignCategories, useCategories } from './Categories';
-import { TelegramTargetPicker } from './TelegramTargetPicker';
+import { AssignCategories } from './Categories';
+import { useCategories } from '../../services/categories';
 import { deliveryTargetsApi } from '../../services/deliveryTargets';
 import { messagesApi, type MessageFilters } from '../../services/messages';
 import type { MessageResource, QueuedMessage, QueueMessageStatus } from '../../types/delivery';
@@ -263,7 +263,7 @@ const MessageQueuePage: React.FC = () => {
 
   const columns = [
     { title: '状态', dataIndex: 'status', width: 100, render: (value: QueueMessageStatus) => <Tag color={statusLabels[value]?.color}>{statusLabels[value]?.text || value}</Tag> },
-    { title: '分类', width: 160, render: (_: unknown, row: QueuedMessage) => <>{row.status === 'ingest_failed' && <Tag color="red">下载失败</Tag>}{row.categories.map(c => <Tag key={c.id}>{c.name}</Tag>)}</> },
+    { title: '外链分类', width: 160, render: (_: unknown, row: QueuedMessage) => row.categories.map(c => <Tag key={c.id}>{c.name}</Tag>) },
     { title: '规则', dataIndex: 'rule_name', width: 150 },
     { title: '来源', width: 190, render: (_: unknown, row: QueuedMessage) => <div>{row.source_chat_name || row.source_chat_id}<br /><Text type="secondary">#{row.source_message_id}</Text></div> },
     { title: '类型', dataIndex: 'message_type', width: 90, render: (value: string) => value === 'album' ? '相册' : value },
@@ -276,7 +276,7 @@ const MessageQueuePage: React.FC = () => {
         <Space size="small">
           <Button size="small" onClick={() => openMessage(row.id)}>详情</Button>
           {isMessageEditable(row) && <Button size="small" icon={<EditOutlined />} onClick={() => openMessage(row.id, true)}>编辑 / 发送</Button>}
-          <Button size="small" onClick={() => setAssignRow(row)}>分类</Button>
+          <Button size="small" onClick={() => setAssignRow(row)}>外链分类</Button>
           {['failed', 'partially_sent', 'ingest_failed'].includes(row.status) && <Button size="small" icon={<ReloadOutlined />} onClick={() => action.mutate({ id: row.id, kind: 'retry' })}>重试</Button>}
           {row.status !== 'sending' && <Button size="small" danger icon={<DeleteOutlined />} onClick={() => confirmDelete(row.id)} />}
         </Space>
@@ -314,18 +314,16 @@ const MessageQueuePage: React.FC = () => {
     <div style={{ padding: 24 }}>
       <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 16 }}>
         <Title level={2} style={{ margin: 0 }}>消息列表</Title>
-        <Space><CategoryManager /><Button icon={<ReloadOutlined />} onClick={() => refresh()}>刷新</Button></Space>
+        <Button icon={<ReloadOutlined />} onClick={() => refresh()}>刷新</Button>
       </Space>
       {assignRow && <AssignCategories key={assignRow.id} row={assignRow} onClose={() => setAssignRow(undefined)} />}
       <Form layout="inline" style={{ marginBottom: 16 }}>
         <Form.Item><Select allowClear showSearch optionFilterProp="label" placeholder="采集来源" style={{ width: 240 }}
           options={sources.data?.map(s => ({ value: JSON.stringify([s.client_id, s.id]), label: s.name + ' · ' + s.client_id }))}
           onChange={key => { const [client_id, source_chat_id] = key ? JSON.parse(key) : []; setFilters(v => ({ ...v, client_id, source_chat_id, page: 1 })); }} /></Form.Item>
-        <Form.Item><Select allowClear placeholder="分类" style={{ width: 160 }}
-          value={filters.category_id || (filters.status === 'ingest_failed' ? 'failed-media' : undefined)}
-          options={[{ value: 'failed-media', label: '下载失败（系统）' }, ...(categories.data || []).map(c => ({ value: c.id, label: c.name }))]}
-          onChange={id => setFilters(v => ({ ...v, category_id: typeof id === 'number' ? id : undefined,
-            status: id === 'failed-media' ? 'ingest_failed' : v.status === 'ingest_failed' ? undefined : v.status, page: 1 }))} /></Form.Item>
+        <Form.Item><Select allowClear showSearch optionFilterProp="label" placeholder="搜索外链分类" style={{ width: 180 }}
+          value={filters.category_id} options={categories.data?.map(c => ({ value: c.id, label: c.name }))}
+          onChange={category_id => setFilters(v => ({ ...v, category_id, page: 1 }))} /></Form.Item>
         <Form.Item><Input.Search allowClear placeholder="关键词、来源或发送者" onSearch={search => setFilters(value => ({ ...value, search, page: 1 }))} /></Form.Item>
         <Form.Item><Select allowClear placeholder="状态" value={filters.status} style={{ width: 130 }} onChange={status => setFilters(value => ({ ...value, status, page: 1 }))} options={Object.entries(statusLabels).map(([value, item]) => ({ value, label: item.text }))} /></Form.Item>
         <Form.Item><Select allowClear placeholder="消息类型" style={{ width: 130 }} onChange={message_type => setFilters(value => ({ ...value, message_type, page: 1 }))} options={['text', 'album', 'photo', 'video', 'document', 'audio', 'voice', 'sticker', 'animation', 'webpage'].map(value => ({ value, label: value === 'album' ? '相册' : value }))} /></Form.Item>
@@ -349,8 +347,7 @@ const MessageQueuePage: React.FC = () => {
           </Descriptions>
           {editing ? <Form form={form} layout="vertical" style={{ marginTop: 20 }}>
             <Form.Item label="最终文本" name="text"><Input.TextArea rows={8} /></Form.Item>
-            <Form.Item label="发送目标" name="target_ids"><Select mode="multiple" options={messageTargetOptions(targetsQuery.data || [])} /></Form.Item>
-            <TelegramTargetPicker targets={targetsQuery.data || []} onSelect={id => form.setFieldValue('target_ids', [...new Set([...(form.getFieldValue('target_ids') || []), id])])} />
+            <Form.Item label="发送目标" name="target_ids"><Select mode="multiple" optionFilterProp="label" placeholder="选择预设发送目标" options={messageTargetOptions(targetsQuery.data || [])} /></Form.Item>
             <Title level={5}>现有附件 · {detail.resources.length}</Title>
             {detail.resources.length ? <AlbumPreview resources={detail.resources} editing removedIds={removedResourceIds} onToggleRemove={toggleResourceRemoval} /> : <Text type="secondary">无附件</Text>}
             <Space align="baseline" style={{ marginTop: 20 }}>
