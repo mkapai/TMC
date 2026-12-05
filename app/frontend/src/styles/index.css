@@ -506,8 +506,12 @@ body.theme-light,
   color: var(--color-text-primary) !important;
 }
 
-.theme-light .ant-avatar {
+.theme-light .ant-avatar:not(.ant-avatar-image) {
   background-color: var(--color-primary-500) !important;
+}
+
+.ant-avatar.ant-avatar-image {
+  background-color: transparent !important;
 }
 
 /* 输入框样式 */
@@ -943,7 +947,7 @@ body.theme-dark,
   color: var(--color-text-primary) !important;
 }
 
-.theme-dark .ant-avatar {
+.theme-dark .ant-avatar:not(.ant-avatar-image) {
   background-color: var(--color-primary-600) !important;
 }
 

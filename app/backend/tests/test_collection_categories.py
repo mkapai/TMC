@@ -95,6 +95,65 @@ async def test_shared_membership_and_attachment_access(session_factory, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_public_preview_lightbox_mixed_media_and_pagination(session_factory, tmp_path, monkeypatch):
+    app = FastAPI()
+    app.include_router(categories.router, prefix="/api/categories")
+    app.include_router(categories.public, prefix="/public/categories")
+
+    async def session():
+        async with session_factory() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = session
+    monkeypatch.setattr(Config, "PUBLIC_BASE_URL", "")
+    monkeypatch.setattr(Config, "RESOURCE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(resource_cache_service, "_resource_cache", None)
+
+    async with session_factory() as db:
+        row = QueuedMessage(rule_name="collect", source_chat_id="-100", client_id="client",
+                            source_message_id=10, status="pending_review", processed_text="混合媒体测试")
+        db.add(row)
+        await db.flush()
+        img_path = tmp_path / "shot.png"
+        img_path.write_bytes(b"png")
+        vid_path = tmp_path / "clip.mp4"
+        vid_path.write_bytes(b"mp4")
+        doc_path = tmp_path / "notes.pdf"
+        doc_path.write_bytes(b"pdf")
+        img = MessageResource(message_id=row.id, public_token="t-img", file_name=img_path.name,
+                              storage_path=str(img_path), mime_type="image/png", file_size=3, sha256="a1")
+        vid = MessageResource(message_id=row.id, public_token="t-vid", file_name=vid_path.name,
+                              storage_path=str(vid_path), mime_type="application/octet-stream", file_size=2048, sha256="a2")
+        doc = MessageResource(message_id=row.id, public_token="t-doc", file_name=doc_path.name,
+                              storage_path=str(doc_path), mime_type="application/pdf", file_size=1536, sha256="a3")
+        db.add_all([img, vid, doc])
+        await db.commit()
+        msg_id, vid_id = row.id, vid.id
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        cat = (await client.post("/api/categories", json={"name": "Media"})).json()
+        await client.put(f"/api/categories/messages/{msg_id}", json={"category_ids": [cat["id"]]})
+        url = (await client.post(f"/api/categories/{cat['id']}/share")).json()["url"]
+
+        html_text = (await client.get(url)).text
+        assert 'id="lightbox"' in html_text
+        assert '<div class="album n2">' in html_text
+        assert 'data-kind="image"' in html_text
+        assert 'data-kind="video"' in html_text
+        assert '<video controls' not in html_text
+        assert '<div class="attachments"><a class="document"' in html_text
+        assert "1.5 KB" in html_text
+
+        vid_resp = await client.get(f"{url}/media/{vid_id}")
+        assert vid_resp.status_code == 200
+        assert vid_resp.headers["content-type"].startswith("video/mp4")
+        assert vid_resp.headers["content-disposition"].startswith("inline")
+
+        paged_html = (await client.get(url, params={"before": msg_id + 1})).text
+        assert "返回最新消息" in paged_html
+
+
+@pytest.mark.asyncio
 async def test_retry_media_after_rule_removal_preserves_edits(session_factory, tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "RESOURCE_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(resource_cache_service, "_resource_cache", None)

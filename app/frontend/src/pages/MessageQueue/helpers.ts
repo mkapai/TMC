@@ -47,6 +47,15 @@ export const limitMediaFiles = <T extends { name: string; type?: string }>(
   return { accepted, rejectedCount };
 };
 
+export const summarizeCategories = <T extends { id: number; name: string }>(
+  categories: T[],
+  maxVisible = 2,
+): { visible: T[]; hidden: T[]; hiddenCount: number } => {
+  const visible = categories.slice(0, maxVisible);
+  const hidden = categories.slice(maxVisible);
+  return { visible, hidden, hiddenCount: hidden.length };
+};
+
 export const albumTilePlacement = (
   count: number,
   index: number,

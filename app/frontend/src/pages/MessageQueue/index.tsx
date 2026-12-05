@@ -5,13 +5,13 @@ import {
 } from 'antd';
 import type { UploadFile } from 'antd';
 import {
-  DeleteOutlined, EditOutlined, EyeOutlined, FileOutlined, ReloadOutlined, SendOutlined,
-  UndoOutlined, UploadOutlined,
+  DeleteOutlined, EditOutlined, EyeOutlined, FileOutlined, PlayCircleOutlined,
+  ReloadOutlined, SendOutlined, UndoOutlined, UploadOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 
-import { AssignCategories } from './Categories';
+import { AssignCategories, CategoryTagsCell } from './Categories';
 import { useCategories } from '../../services/categories';
 import { deliveryTargetsApi } from '../../services/deliveryTargets';
 import { messagesApi, type MessageFilters } from '../../services/messages';
@@ -51,10 +51,14 @@ const MediaPreview: React.FC<{
   });
   const [objectUrl, setObjectUrl] = useState<string>();
   const [imageHovered, setImageHovered] = useState(false);
-  const [imagePreviewOpen, setImagePreviewOpen] = useState(false);
+  const [videoHovered, setVideoHovered] = useState(false);
+  const [videoModalOpen, setVideoModalOpen] = useState(false);
 
   useEffect(() => {
-    if (!previewQuery.data) return undefined;
+    if (!previewQuery.data) {
+      setObjectUrl(undefined);
+      return undefined;
+    }
     const url = URL.createObjectURL(previewQuery.data);
     setObjectUrl(url);
     return () => URL.revokeObjectURL(url);
@@ -63,7 +67,7 @@ const MediaPreview: React.FC<{
   return (
     <div style={{
       position: 'relative', height: '100%', minHeight: 0, overflow: 'hidden', background: '#111',
-      border: removed ? '2px solid #ff4d4f' : '1px solid var(--color-border-secondary)', borderRadius: 6,
+      border: removed ? '2px solid #ff4d4f' : '1px solid var(--color-border-base)', borderRadius: 6,
       opacity: removed ? 0.5 : 1, ...style,
     }}>
       {kind && (
@@ -84,29 +88,65 @@ const MediaPreview: React.FC<{
                 style={{ objectFit: 'cover' }}
                 wrapperStyle={{ width: '100%', height: '100%', display: 'block' }}
                 preview={{
-                  visible: imagePreviewOpen,
-                  onVisibleChange: setImagePreviewOpen,
-                  mask: null,
+                  mask: (
+                    <Space size={6} style={{ opacity: imageHovered ? 1 : 0, transition: 'opacity 160ms ease' }}>
+                      <EyeOutlined />
+                      <span>预览</span>
+                    </Space>
+                  ),
                 }}
               />
-              <button
-                type="button"
-                aria-label={`预览 ${resource.name}`}
-                onClick={() => setImagePreviewOpen(true)}
-                style={{
-                  position: 'absolute', inset: 0, border: 0, padding: 0, cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                  color: '#fff', background: imageHovered ? 'rgba(0, 0, 0, 0.38)' : 'transparent',
-                  opacity: imageHovered ? 1 : 0, transition: 'opacity 160ms ease',
-                }}
-              >
-                <EyeOutlined />
-                <span>预览</span>
-              </button>
             </div>
           )}
           {kind === 'video' && objectUrl && (
-            <video src={objectUrl} controls preload="metadata" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <div
+              style={{ position: 'absolute', inset: 0 }}
+              onMouseEnter={() => setVideoHovered(true)}
+              onMouseLeave={() => setVideoHovered(false)}
+            >
+              <video
+                src={objectUrl}
+                muted
+                playsInline
+                preload="metadata"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', pointerEvents: 'none' }}
+              />
+              <button
+                type="button"
+                aria-label={`播放视频 ${resource.name}`}
+                onClick={() => setVideoModalOpen(true)}
+                style={{
+                  position: 'absolute', inset: 0, border: 0, padding: 0, cursor: 'pointer',
+                  display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6,
+                  color: '#fff',
+                  background: videoHovered ? 'rgba(0, 0, 0, 0.45)' : 'rgba(0, 0, 0, 0.24)',
+                  transition: 'background 160ms ease',
+                }}
+              >
+                <PlayCircleOutlined style={{ fontSize: 38 }} />
+                <span style={{ fontSize: 12 }}>播放视频</span>
+              </button>
+              <Modal
+                open={videoModalOpen}
+                title={resource.name}
+                centered
+                footer={null}
+                destroyOnClose
+                width="min(880px, 92vw)"
+                onCancel={() => setVideoModalOpen(false)}
+              >
+                <video
+                  src={objectUrl}
+                  controls
+                  playsInline
+                  autoPlay
+                  style={{
+                    width: '100%', maxHeight: '72vh', objectFit: 'contain',
+                    display: 'block', background: '#000', borderRadius: 6,
+                  }}
+                />
+              </Modal>
+            </div>
           )}
         </div>
       )}
@@ -137,20 +177,24 @@ const AlbumPreview: React.FC<{
   removedIds?: number[];
   onToggleRemove?: (resourceId: number) => void;
 }> = ({ resources, editing = false, removedIds = [], onToggleRemove }) => {
-  return <div style={{
-    display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
-    gridAutoRows: resources.length <= 2 ? 'min(360px, 46cqw)' : 'min(250px, 30cqw)',
-    gap: 4, maxWidth: resources.length === 1 ? 620 : '100%', containerType: 'inline-size',
-  }}>
-    {resources.map((resource, index) => <MediaPreview
-      key={resource.id}
-      resource={resource}
-      editing={editing}
-      removed={removedIds.includes(resource.id)}
-      onToggleRemove={() => onToggleRemove?.(resource.id)}
-      style={albumTilePlacement(resources.length, index)}
-    />)}
-  </div>;
+  return (
+    <Image.PreviewGroup>
+      <div style={{
+        display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
+        gridAutoRows: resources.length <= 2 ? 'min(360px, 46cqw)' : 'min(250px, 30cqw)',
+        gap: 4, maxWidth: resources.length === 1 ? 620 : '100%', containerType: 'inline-size',
+      }}>
+        {resources.map((resource, index) => <MediaPreview
+          key={resource.id}
+          resource={resource}
+          editing={editing}
+          removed={removedIds.includes(resource.id)}
+          onToggleRemove={() => onToggleRemove?.(resource.id)}
+          style={albumTilePlacement(resources.length, index)}
+        />)}
+      </div>
+    </Image.PreviewGroup>
+  );
 };
 
 const MessageQueuePage: React.FC = () => {
@@ -168,6 +212,16 @@ const MessageQueuePage: React.FC = () => {
     queryFn: () => messagesApi.list(filters),
     refetchInterval: query => query.state.data?.messages.some(row => row.status === 'ingesting') ? 5000 : false,
   });
+
+  const pagination = listQuery.data?.pagination;
+  useEffect(() => {
+    if (pagination) {
+      const lastPage = Math.max(1, Math.ceil(pagination.total / pagination.page_size));
+      if ((filters.page || 1) > lastPage) {
+        setFilters(current => ({ ...current, page: lastPage }));
+      }
+    }
+  }, [pagination, filters.page]);
   const categories = useCategories();
   const [assignRow, setAssignRow] = useState<QueuedMessage>();
   const sources = useQuery({ queryKey: ['message-sources'], queryFn: messagesApi.sources });
@@ -263,7 +317,13 @@ const MessageQueuePage: React.FC = () => {
 
   const columns = [
     { title: '状态', dataIndex: 'status', width: 100, render: (value: QueueMessageStatus) => <Tag color={statusLabels[value]?.color}>{statusLabels[value]?.text || value}</Tag> },
-    { title: '外链分类', width: 160, render: (_: unknown, row: QueuedMessage) => row.categories.map(c => <Tag key={c.id}>{c.name}</Tag>) },
+    {
+      title: '外链分类',
+      width: 220,
+      render: (_: unknown, row: QueuedMessage) => (
+        <CategoryTagsCell categories={row.categories} onManage={() => setAssignRow(row)} />
+      ),
+    },
     { title: '规则', dataIndex: 'rule_name', width: 150 },
     { title: '来源', width: 190, render: (_: unknown, row: QueuedMessage) => <div>{row.source_chat_name || row.source_chat_id}<br /><Text type="secondary">#{row.source_message_id}</Text></div> },
     { title: '类型', dataIndex: 'message_type', width: 90, render: (value: string) => value === 'album' ? '相册' : value },
@@ -311,24 +371,25 @@ const MessageQueuePage: React.FC = () => {
   };
 
   return (
-    <div style={{ padding: 24 }}>
+    <div>
       <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 16 }}>
         <Title level={2} style={{ margin: 0 }}>消息列表</Title>
         <Button icon={<ReloadOutlined />} onClick={() => refresh()}>刷新</Button>
       </Space>
       {assignRow && <AssignCategories key={assignRow.id} row={assignRow} onClose={() => setAssignRow(undefined)} />}
-      <Form layout="inline" style={{ marginBottom: 16 }}>
+      <Form layout="inline" style={{ marginBottom: 16, rowGap: 10 }}>
         <Form.Item><Select allowClear showSearch optionFilterProp="label" placeholder="采集来源" style={{ width: 240 }}
           options={sources.data?.map(s => ({ value: JSON.stringify([s.client_id, s.id]), label: s.name + ' · ' + s.client_id }))}
           onChange={key => { const [client_id, source_chat_id] = key ? JSON.parse(key) : []; setFilters(v => ({ ...v, client_id, source_chat_id, page: 1 })); }} /></Form.Item>
         <Form.Item><Select allowClear showSearch optionFilterProp="label" placeholder="搜索外链分类" style={{ width: 180 }}
           value={filters.category_id} options={categories.data?.map(c => ({ value: c.id, label: c.name }))}
           onChange={category_id => setFilters(v => ({ ...v, category_id, page: 1 }))} /></Form.Item>
-        <Form.Item><Input.Search allowClear placeholder="关键词、来源或发送者" onSearch={search => setFilters(value => ({ ...value, search, page: 1 }))} /></Form.Item>
+        <Form.Item><Input.Search allowClear placeholder="关键词、来源或发送者" onSearch={search => setFilters(value => ({ ...value, search: search.trim() || undefined, page: 1 }))} /></Form.Item>
         <Form.Item><Select allowClear placeholder="状态" value={filters.status} style={{ width: 130 }} onChange={status => setFilters(value => ({ ...value, status, page: 1 }))} options={Object.entries(statusLabels).map(([value, item]) => ({ value, label: item.text }))} /></Form.Item>
         <Form.Item><Select allowClear placeholder="消息类型" style={{ width: 130 }} onChange={message_type => setFilters(value => ({ ...value, message_type, page: 1 }))} options={['text', 'album', 'photo', 'video', 'document', 'audio', 'voice', 'sticker', 'animation', 'webpage'].map(value => ({ value, label: value === 'album' ? '相册' : value }))} /></Form.Item>
         <Form.Item><DatePicker.RangePicker onChange={dates => setFilters(value => ({ ...value, page: 1, start_date: dates?.[0]?.startOf('day').toISOString(), end_date: dates?.[1]?.endOf('day').toISOString() }))} /></Form.Item>
       </Form>
+      {listQuery.isError && <Alert type="error" showIcon style={{ marginBottom: 16 }} message={listQuery.error.message} />}
       {selected.length > 0 && <Space style={{ marginBottom: 12 }}>
         <Text>已选择 {selected.length} 条</Text>
         <Button onClick={() => bulk.mutate('retry')}>批量重试</Button>
@@ -339,11 +400,21 @@ const MessageQueuePage: React.FC = () => {
       <Drawer title={detail ? `消息 #${detail.id}` : '消息详情'} open={Boolean(detailId)} width="min(880px, 100vw)" onClose={() => { setDetailId(undefined); setEditing(false); setRemovedResourceIds([]); setNewFiles([]); }} extra={editable && <Button icon={<EditOutlined />} onClick={() => { if (editing) { setRemovedResourceIds([]); setNewFiles([]); form.setFieldsValue({ text: detail?.processed_text || '', target_ids: detail?.selected_target_ids || [] }); } setEditing(value => !value); }}>{editing ? '取消编辑' : '编辑'}</Button>}>
         {detail && <>
           <Descriptions column={2} size="small" bordered>
-            <Descriptions.Item label="状态"><Tag color={statusLabels[detail.status].color}>{statusLabels[detail.status].text}</Tag></Descriptions.Item>
+            <Descriptions.Item label="状态"><Tag color={statusLabels[detail.status]?.color}>{statusLabels[detail.status]?.text || detail.status}</Tag></Descriptions.Item>
             <Descriptions.Item label="规则">{detail.rule_name}</Descriptions.Item>
             <Descriptions.Item label="来源">{detail.source_chat_name || detail.source_chat_id}</Descriptions.Item>
             <Descriptions.Item label="消息 ID">{detail.source_message_id}</Descriptions.Item>
             <Descriptions.Item label="发送者">{detail.sender_name || detail.sender_username || detail.sender_id || '-'}</Descriptions.Item>
+            <Descriptions.Item label="外链分类" span={2}>
+              <Space wrap size={[6, 6]} align="center">
+                {detail.categories.length
+                  ? detail.categories.map(c => <Tag key={c.id} style={{ marginInlineEnd: 0 }}>{c.name}</Tag>)
+                  : <Text type="secondary">未分类</Text>}
+                <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={() => setAssignRow(detail)}>
+                  管理分类
+                </Button>
+              </Space>
+            </Descriptions.Item>
           </Descriptions>
           {editing ? <Form form={form} layout="vertical" style={{ marginTop: 20 }}>
             <Form.Item label="最终文本" name="text"><Input.TextArea rows={8} /></Form.Item>

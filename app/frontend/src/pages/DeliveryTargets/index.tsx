@@ -55,7 +55,7 @@ const DeliveryTargetsPage: React.FC = () => {
     save.mutate(buildDeliveryTargetInput(values));
   };
 
-  return <div style={{ padding: 24 }}>
+  return <div>
     <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 16 }}>
       <Title level={2} style={{ margin: 0 }}>发送目标</Title>
       <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(undefined); setOpen(true); }}>新增目标</Button>

@@ -129,7 +129,7 @@ export const api = {
 
   getBlob: async (url: string): Promise<Blob> => {
     try {
-      const response = await apiClient.get<Blob>(url, { responseType: 'blob' });
+      const response = await apiClient.get<Blob>(url, { responseType: 'blob', timeout: 120000 });
       return response.data;
     } catch (error) {
       return handleApiError(error);

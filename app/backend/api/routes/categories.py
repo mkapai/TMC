@@ -1,4 +1,5 @@
 """Private category management and read-only shared channel previews."""
+import mimetypes
 import re
 import secrets
 from html import escape
@@ -121,6 +122,42 @@ async def remove(category_id: int, db: AsyncSession = Depends(get_db)):
     return {"success": True}
 
 
+INLINE_MEDIA_TYPES = {
+    "image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp",
+    "video/mp4", "video/webm", "video/quicktime", "video/ogg",
+}
+
+
+def _resolved_mime(item: MessageResource) -> str:
+    mime = (item.mime_type or "").lower().strip()
+    if not mime or mime == "application/octet-stream":
+        guessed, _ = mimetypes.guess_type(item.file_name or "")
+        if guessed:
+            return guessed.lower()
+    return mime or "application/octet-stream"
+
+
+def _media_kind(item: MessageResource) -> str:
+    mime = _resolved_mime(item)
+    if mime.startswith("image/"):
+        return "image"
+    if mime.startswith("video/"):
+        return "video"
+    return "document"
+
+
+def _format_size(size: int | None) -> str:
+    if not size or size <= 0:
+        return ""
+    units = ("B", "KB", "MB", "GB")
+    value = float(size)
+    for unit in units:
+        if value < 1024 or unit == units[-1]:
+            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return ""
+
+
 def visible(category_id):
     return (QueuedMessage.categories.any(MessageCategory.id == category_id),
             QueuedMessage.status.notin_(["ingest_failed", "ingesting", "rejected"]))
@@ -138,22 +175,41 @@ def render_text(text):
 
 
 def render_post(msg, category_name, avatar, base):
-    tiles = []
+    media_tiles = []
+    doc_items = []
     for item in msg.resources:
         url = f"{base}/media/{item.id}"
         name = escape(item.file_name)
-        mime = (item.mime_type or "").lower()
-        if mime.startswith("image/"):
-            tiles.append(f'<a href="{url}"><img loading="lazy" src="{url}" alt="{name}"></a>')
-        elif mime.startswith("video/"):
-            tiles.append(f'<video controls playsinline preload="metadata" src="{url}" aria-label="{name}"></video>')
+        kind = _media_kind(item)
+        if kind == "image":
+            media_tiles.append(
+                f'<a class="media-tile is-image" href="{url}" target="_blank" rel="noopener noreferrer" '
+                f'data-kind="image" data-src="{url}" data-name="{name}">'
+                f'<img loading="lazy" src="{url}" alt="{name}"></a>'
+            )
+        elif kind == "video":
+            media_tiles.append(
+                f'<a class="media-tile is-video" href="{url}" target="_blank" rel="noopener noreferrer" '
+                f'data-kind="video" data-src="{url}" data-name="{name}">'
+                f'<video muted playsinline preload="metadata" disablepictureinpicture src="{url}" aria-label="{name}"></video>'
+                f'<span class="play-badge" aria-hidden="true"></span>'
+                f'<span class="video-meta">视频</span></a>'
+            )
         else:
-            tiles.append(f'<a class="document" href="{url}">{name}</a>')
-    media = f'<div class="album n{len(tiles)}">{"".join(tiles)}</div>' if tiles else ""
+            size_text = _format_size(item.file_size)
+            size_badge = f'<span class="doc-size">{escape(size_text)}</span>' if size_text else ""
+            doc_items.append(
+                f'<a class="document" href="{url}" download="{name}">'
+                f'<span class="doc-icon" aria-hidden="true">📄</span>'
+                f'<span class="doc-name">{name}</span>{size_badge}</a>'
+            )
+    media = f'<div class="album n{min(len(media_tiles), 9)}">{"".join(media_tiles)}</div>' if media_tiles else ""
+    attachments = f'<div class="attachments">{"".join(doc_items)}</div>' if doc_items else ""
+    caption_html = render_text(msg.processed_text)
+    caption = f'<div class="caption">{caption_html}</div>' if caption_html else ""
     stamp = msg.source_created_at or msg.created_at
     return (f'<article id="post-{msg.id}">{avatar}'
-            f'<section><strong>{escape(category_name)}</strong>{media}'
-            f'<div class="caption">{render_text(msg.processed_text)}</div>'
+            f'<section><strong>{escape(category_name)}</strong>{media}{attachments}{caption}'
             f'<footer><a href="{base}?before={msg.id + 1}#post-{msg.id}">'
             f'<time datetime="{stamp.isoformat()}">{stamp:%Y-%m-%d %H:%M}</time></a></footer>'
             f'</section></article>')
@@ -176,13 +232,14 @@ async def preview(token: str, before: int | None = Query(None, gt=0), db: AsyncS
                                  .order_by(QueuedMessage.id.desc()).limit(31)))
     base = f"/public/categories/{category.share_token}"
     older = f'<a class="older" href="{base}?before={rows[29].id}">查看更早消息</a>' if len(rows) > 30 else ""
+    newer = f'<a class="older" href="{base}">返回最新消息</a>' if before else ""
     name = category.display_name or category.name
     avatar = f'<span class="avatar">{escape(name[0])}</span>'
     if category.avatar_url:
-        avatar = f'<img class="avatar" src="{escape(category.avatar_url)}" alt="">'
+        avatar = f'<img class="avatar" src="{escape(category.avatar_url)}" data-initial="{escape(name[0])}" alt="">'
     posts = "".join(render_post(row, name, avatar, base) for row in reversed(rows[:30]))
     page = template.substitute(name=escape(name), avatar=avatar, base=base,
-                               older=older, posts=posts or '<p class="empty">暂无消息</p>')
+                               older=older, newer=newer, posts=posts or '<p class="empty">暂无消息</p>')
     return HTMLResponse(page, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
@@ -196,9 +253,8 @@ async def media(token: str, resource_id: int, db: AsyncSession = Depends(get_db)
     path = Path(item.storage_path).resolve()
     if get_resource_cache().root not in path.parents or not path.is_file():
         raise HTTPException(404, "附件不存在")
-    mime = item.mime_type or "application/octet-stream"
-    inline = mime in {"image/png", "image/jpeg", "image/webp", "image/gif", "image/avif",
-                      "video/mp4", "video/webm", "video/quicktime", "video/ogg"}
+    mime = _resolved_mime(item)
+    inline = mime in INLINE_MEDIA_TYPES
     return FileResponse(path, media_type=mime, filename=item.file_name,
                         content_disposition_type="inline" if inline else "attachment",
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",

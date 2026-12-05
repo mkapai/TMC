@@ -23,7 +23,7 @@ export default function ProxyManagement() {
     form.setFieldsValue(proxy ? { ...proxy, username: proxy.username || undefined, password: undefined } : { protocol: 'socks5', port: 1080 });
     setOpen(true);
   };
-  return <div style={{ padding: 24 }}>
+  return <div>
     <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 16 }}>
       <Typography.Title level={2} style={{ margin: 0 }}>代理管理</Typography.Title>
       <Button type="primary" onClick={() => showForm()}>新增代理</Button>

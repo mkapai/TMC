@@ -7,30 +7,249 @@
 * { box-sizing: border-box }
 body { margin: 0; font: 16px/1.48 Roboto, "Segoe UI", sans-serif; color: #18212a; background: #d7e6d6;
   background-image: radial-gradient(ellipse at 15% 20%, #e4e9bc, transparent 55%), radial-gradient(ellipse at 95% 70%, #a9cdb7, transparent 65%); background-attachment: fixed }
-header { background: #ffffffef; position: sticky; top: 0; z-index: 1; box-shadow: 0 1px 6px #233b3a18 }
+header { background: #ffffffef; position: sticky; top: 0; z-index: 2; box-shadow: 0 1px 6px #233b3a18; backdrop-filter: blur(8px) }
 .bar, main { max-width: 650px; margin: auto; padding: 12px 16px }
 .bar { display: flex; gap: 12px; align-items: center; font-weight: 650; text-decoration: none; color: inherit }
-.avatar { display: grid; place-items: center; flex: 0 0 38px; height: 38px; color: white; font-size: 19px; font-weight: 600; background: linear-gradient(135deg,#68bbdc,#2985b6); border-radius: 50% }
+.avatar { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; color: white; font-size: 19px; font-weight: 600; background: linear-gradient(135deg,#68bbdc,#2985b6); border-radius: 50%; object-fit: cover }
 article { display: flex; align-items: flex-end; gap: 9px; margin: 14px 0; scroll-margin-top: 80px }
-.avatar { width: 38px; object-fit: cover }
 .bar, section > strong { overflow-wrap: anywhere }
 section { position: relative; min-width: 0; max-width: min(calc(100% - 48px), 515px); padding: 9px 13px 6px; background: white; border-radius: 14px 14px 14px 3px; box-shadow: 0 1px 3px #344c4226 }
 section:before { content: ""; position: absolute; left: -7px; bottom: 0; border-right: 9px solid white; border-top: 9px solid transparent }
 section > strong, a { color: #2484ae }
 section > strong { display: block; font-size: 14px; margin-bottom: 3px }
-.caption { white-space: pre-wrap; overflow-wrap: anywhere }
+.caption { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px }
 .caption pre { white-space: pre-wrap; background: #f1f3f5; padding: 8px; border-radius: 6px }
-.album { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 2px; margin: 5px -8px; border-radius: 7px; overflow: hidden }
+.album { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; margin: 6px -8px; border-radius: 9px; overflow: hidden; background: #0f172a }
 .album.n1 { display: block }
-.album img, .album video { display: block; width: 100%; height: 100%; max-height: 550px; object-fit: cover; background: #101c22 }
-.album:not(.n1) img, .album:not(.n1) video { aspect-ratio: 1; max-height: 260px }
-.album.n3 > :first-child { grid-row: span 2 }
-section:has(.album) { width: 100% }
-.document { padding: 10px; overflow-wrap: anywhere }
-footer { text-align: right; font-size: 12px }
+.album .media-tile { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; background: #0f172a; text-decoration: none }
+.album.n1 .media-tile { display: flex; align-items: center; justify-content: center; max-height: 480px }
+.album.n1 img, .album.n1 video { display: block; width: 100%; height: auto; max-height: 480px; object-fit: contain; background: #0f172a }
+.album:not(.n1) img, .album:not(.n1) video { display: block; width: 100%; height: 100%; object-fit: cover; background: #0f172a; transition: transform .22s ease }
+.album:not(.n1) .media-tile.is-image:hover img { transform: scale(1.03) }
+.album .media-tile.is-image { cursor: zoom-in }
+.album .media-tile.is-video { cursor: pointer }
+.album .media-tile.is-video video { pointer-events: none }
+.album.n2 { grid-auto-rows: 230px }
+.album.n2 > * { grid-column: span 6 }
+.album.n3 { grid-auto-rows: 165px }
+.album.n3 > :first-child { grid-column: span 8; grid-row: span 2 }
+.album.n3 > :not(:first-child) { grid-column: span 4 }
+.album.n4 { grid-auto-rows: 195px }
+.album.n4 > * { grid-column: span 6 }
+.album.n5 { grid-auto-rows: 185px }
+.album.n5 > :nth-child(-n+2) { grid-column: span 6 }
+.album.n5 > :nth-child(n+3) { grid-column: span 4 }
+.album.n6 { grid-auto-rows: 170px }
+.album.n6 > * { grid-column: span 4 }
+.album.n7 { grid-auto-rows: 160px }
+.album.n7 > :nth-child(-n+3) { grid-column: span 4 }
+.album.n7 > :nth-child(n+4) { grid-column: span 3 }
+.album.n8 { grid-auto-rows: 150px }
+.album.n8 > * { grid-column: span 3 }
+.album.n9 { grid-auto-rows: 165px }
+.album.n9 > * { grid-column: span 4 }
+section:has(.album), section:has(.attachments) { width: 100% }
+.play-badge { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 50px; height: 50px; border-radius: 50%; background: rgba(15, 23, 42, 0.72); border: 1.5px solid rgba(255, 255, 255, 0.85); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); transition: transform .18s ease, background .18s ease }
+.play-badge:after { content: ""; position: absolute; left: 54%; top: 50%; transform: translate(-50%, -50%); border-style: solid; border-width: 9px 0 9px 16px; border-color: transparent transparent transparent #fff }
+.media-tile.is-video:hover .play-badge { transform: translate(-50%, -50%) scale(1.08); background: rgba(36, 132, 174, 0.88) }
+.video-meta { position: absolute; right: 8px; bottom: 8px; padding: 2px 8px; border-radius: 999px; background: rgba(15, 23, 42, 0.76); color: #fff; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; pointer-events: none }
+.attachments { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 }
+.document { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #f4f7f9; border: 1px solid #e2e8f0; color: #1e293b; text-decoration: none; font-size: 14px; transition: background .15s ease, border-color .15s ease }
+.document:hover { background: #eaf2f7; border-color: #b8d3e3 }
+.doc-icon { flex: 0 0 auto; font-size: 16px; line-height: 1 }
+.doc-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #2484ae; font-weight: 500 }
+.doc-size { flex: 0 0 auto; font-size: 12px; color: #64748b }
+footer { text-align: right; font-size: 12px; margin-top: 4px }
 footer a { color: #788793; text-decoration: none }
 .older, .empty { display: table; margin: 10px auto; padding: 5px 14px; border-radius: 18px; background: #496f60c9; color: white; font-size: 14px; text-decoration: none }
-@media (max-width: 520px) { main { padding: 8px } article { gap: 5px } article .avatar { flex-basis: 30px; height: 30px; font-size: 15px } section { max-width: calc(100% - 36px) } }
+.lightbox { position: fixed; inset: 0; z-index: 1000; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.74); backdrop-filter: blur(4px) }
+.lightbox.open { display: flex }
+.lightbox-dialog { width: min(92vw, 920px); max-height: 88vh; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #0f172a; color: #f8fafc; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.12) }
+.lightbox-header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: rgba(15, 23, 42, 0.94); border-bottom: 1px solid rgba(255, 255, 255, 0.1) }
+.lightbox-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500 }
+.lightbox-counter { flex: 0 0 auto; font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums }
+.lightbox-raw { flex: 0 0 auto; font-size: 12px; color: #7dd3fc; text-decoration: none; padding: 4px 10px; border-radius: 6px; background: rgba(125, 211, 252, 0.12) }
+.lightbox-raw:hover { background: rgba(125, 211, 252, 0.22) }
+.lightbox-close { flex: 0 0 auto; width: 30px; height: 30px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.1); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; display: grid; place-items: center }
+.lightbox-close:hover { background: rgba(255, 255, 255, 0.2) }
+.lightbox-stage { position: relative; flex: 1 1 auto; min-height: 220px; max-height: calc(88vh - 54px); display: flex; align-items: center; justify-content: center; padding: 12px; background: #020617 }
+.lightbox-media { max-width: 100%; max-height: calc(88vh - 78px); width: auto; height: auto; object-fit: contain; display: block; border-radius: 6px }
+.lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(15, 23, 42, 0.72); color: #fff; font-size: 22px; line-height: 1; cursor: pointer; display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.2) }
+.lightbox-nav:hover { background: rgba(36, 132, 174, 0.9) }
+.lightbox-nav.prev { left: 12px }
+.lightbox-nav.next { right: 12px }
+.lightbox-nav[hidden], .lightbox-counter[hidden] { display: none }
+@media (max-width: 520px) {
+  main { padding: 8px }
+  article { gap: 5px }
+  article .avatar { flex-basis: 30px; width: 30px; height: 30px; font-size: 15px }
+  section { max-width: calc(100% - 36px) }
+  .album.n2 { grid-auto-rows: 155px }
+  .album.n3 { grid-auto-rows: 120px }
+  .album.n4 { grid-auto-rows: 140px }
+  .album.n5 { grid-auto-rows: 130px }
+  .album.n6, .album.n9 { grid-auto-rows: 110px }
+  .album.n7, .album.n8 { grid-auto-rows: 100px }
+  .lightbox { padding: 10px }
+  .lightbox-dialog { width: 96vw; max-height: 90vh }
+  .lightbox-stage { max-height: calc(90vh - 54px); padding: 8px }
+  .lightbox-media { max-height: calc(90vh - 70px) }
+}
 </style></head>
 <body><header><a class="bar" href="$base">$avatar$name</a></header>
-<main>$older$posts</main></body></html>
+<main>$older$posts$newer</main>
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-hidden="true">
+  <div class="lightbox-dialog">
+    <div class="lightbox-header">
+      <span class="lightbox-title" id="lb-title"></span>
+      <span class="lightbox-counter" id="lb-counter" hidden></span>
+      <a class="lightbox-raw" id="lb-raw" href="#" target="_blank" rel="noopener noreferrer">打开原文件</a>
+      <button class="lightbox-close" id="lb-close" type="button" aria-label="关闭预览">×</button>
+    </div>
+    <div class="lightbox-stage" id="lb-stage">
+      <button class="lightbox-nav prev" id="lb-prev" type="button" aria-label="上一个" hidden>‹</button>
+      <button class="lightbox-nav next" id="lb-next" type="button" aria-label="下一个" hidden>›</button>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var box = document.getElementById('lightbox');
+  var stage = document.getElementById('lb-stage');
+  var titleEl = document.getElementById('lb-title');
+  var counterEl = document.getElementById('lb-counter');
+  var rawEl = document.getElementById('lb-raw');
+  var prevBtn = document.getElementById('lb-prev');
+  var nextBtn = document.getElementById('lb-next');
+  var closeBtn = document.getElementById('lb-close');
+  var items = [];
+  var current = 0;
+
+  function clearStageMedia() {
+    var active = stage.querySelector('.lightbox-media');
+    if (!active) return;
+    if (active.tagName === 'VIDEO') {
+      active.pause();
+      active.removeAttribute('src');
+      active.load();
+    }
+    active.remove();
+  }
+
+  function renderItem(index) {
+    if (!items.length) return;
+    current = (index + items.length) % items.length;
+    var item = items[current];
+    clearStageMedia();
+    var el;
+    if (item.kind === 'video') {
+      el = document.createElement('video');
+      el.controls = true;
+      el.playsInline = true;
+      el.setAttribute('playsinline', '');
+      el.setAttribute('webkit-playsinline', '');
+      el.autoplay = true;
+      el.src = item.src;
+      el.setAttribute('aria-label', item.name || '视频预览');
+    } else {
+      el = document.createElement('img');
+      el.src = item.src;
+      el.alt = item.name || '图片预览';
+    }
+    el.className = 'lightbox-media';
+    stage.insertBefore(el, prevBtn);
+    titleEl.textContent = item.name || '';
+    rawEl.href = item.src;
+    if (items.length > 1) {
+      counterEl.textContent = (current + 1) + ' / ' + items.length;
+      counterEl.hidden = false;
+      prevBtn.hidden = false;
+      nextBtn.hidden = false;
+    } else {
+      counterEl.hidden = true;
+      prevBtn.hidden = true;
+      nextBtn.hidden = true;
+    }
+  }
+
+  function openGallery(list, startIndex) {
+    items = list;
+    box.classList.add('open');
+    box.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    renderItem(startIndex);
+    closeBtn.focus();
+  }
+
+  function closeLightbox() {
+    if (!box.classList.contains('open')) return;
+    clearStageMedia();
+    box.classList.remove('open');
+    box.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    items = [];
+  }
+
+  document.addEventListener('click', function (event) {
+    var tile = event.target.closest('.album .media-tile');
+    if (!tile) return;
+    event.preventDefault();
+    var album = tile.closest('.album');
+    var nodes = Array.prototype.slice.call((album || document).querySelectorAll('.media-tile'));
+    var list = nodes.map(function (node) {
+      return {
+        kind: node.getAttribute('data-kind') || 'image',
+        src: node.getAttribute('data-src') || node.getAttribute('href') || '',
+        name: node.getAttribute('data-name') || ''
+      };
+    });
+    var idx = Math.max(0, nodes.indexOf(tile));
+    openGallery(list, idx);
+  });
+
+  prevBtn.addEventListener('click', function () { renderItem(current - 1); });
+  nextBtn.addEventListener('click', function () { renderItem(current + 1); });
+  closeBtn.addEventListener('click', closeLightbox);
+  box.addEventListener('click', function (event) {
+    if (event.target === box) closeLightbox();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (!box.classList.contains('open')) return;
+    if (event.key === 'Escape') closeLightbox();
+    else if (event.key === 'ArrowLeft' && items.length > 1) renderItem(current - 1);
+    else if (event.key === 'ArrowRight' && items.length > 1) renderItem(current + 1);
+  });
+
+  function formatDuration(seconds) {
+    if (!isFinite(seconds) || seconds <= 0) return '';
+    var total = Math.round(seconds);
+    var m = Math.floor(total / 60);
+    var s = total % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.media-tile.is-video video'), function (video) {
+    var updateMeta = function () {
+      var label = formatDuration(video.duration);
+      var meta = video.parentElement && video.parentElement.querySelector('.video-meta');
+      if (label && meta) meta.textContent = label;
+    };
+    if (video.readyState >= 1) updateMeta();
+    else video.addEventListener('loadedmetadata', updateMeta, { once: true });
+  });
+
+  function replaceFailedAvatar(img) {
+    var initial = img.getAttribute('data-initial') || '?';
+    var span = document.createElement('span');
+    span.className = 'avatar';
+    span.textContent = initial;
+    if (img.parentNode) img.parentNode.replaceChild(span, img);
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('img.avatar'), function (img) {
+    if (img.complete && img.naturalWidth === 0) replaceFailedAvatar(img);
+    else img.addEventListener('error', function () { replaceFailedAvatar(img); }, { once: true });
+  });
+})();
+</script>
+</body></html>

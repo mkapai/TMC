@@ -23,7 +23,7 @@ const IntegratedDashboard: React.FC = () => {
     background: 'var(--color-bg-container)', minHeight: 112,
   };
 
-  return <div style={{ padding: 24 }}>
+  return <div>
     <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 20 }}>
       <div><Title level={2} style={{ margin: 0 }}>投递概览</Title><Text type="secondary">实时消息列表与目标投递状态</Text></div>
       <Button type="primary" icon={<ArrowRightOutlined />} onClick={() => navigate('/messages')}>查看消息列表</Button>

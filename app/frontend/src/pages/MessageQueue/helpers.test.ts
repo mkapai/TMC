@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { DeliveryTarget, QueuedMessage } from '../../types/delivery';
 import {
   albumTilePlacement, isImageOrVideoFile, isMessageEditable, limitMediaFiles, mediaPreviewKind,
-  messageTargetOptions,
+  messageTargetOptions, summarizeCategories,
 } from './helpers';
 
 const baseMessage = {
@@ -76,5 +76,30 @@ describe('message review helpers', () => {
       { gridColumn: 'span 3' },
       { gridColumn: 'span 3' },
     ]);
+  });
+
+  it('summarizes multiple categories with visible and overflow counts', () => {
+    const sample = [1, 2, 3, 4, 5].map(id => ({ id, name: `Cat ${id}` }));
+    expect(summarizeCategories([])).toEqual({ visible: [], hidden: [], hiddenCount: 0 });
+    expect(summarizeCategories(sample.slice(0, 1))).toEqual({
+      visible: [sample[0]],
+      hidden: [],
+      hiddenCount: 0,
+    });
+    expect(summarizeCategories(sample.slice(0, 2))).toEqual({
+      visible: sample.slice(0, 2),
+      hidden: [],
+      hiddenCount: 0,
+    });
+    expect(summarizeCategories(sample.slice(0, 3))).toEqual({
+      visible: sample.slice(0, 2),
+      hidden: [sample[2]],
+      hiddenCount: 1,
+    });
+    expect(summarizeCategories(sample)).toEqual({
+      visible: sample.slice(0, 2),
+      hidden: sample.slice(2),
+      hiddenCount: 3,
+    });
   });
 });

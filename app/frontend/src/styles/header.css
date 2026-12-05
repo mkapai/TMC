@@ -51,10 +51,14 @@
 }
 
 /* Avatar颜色 - 根据主题调整 */
-.theme-light .ant-avatar {
+.theme-light .ant-avatar:not(.ant-avatar-image) {
   background-color: var(--color-primary-500) !important;
 }
 
-.theme-dark .ant-avatar {
+.theme-dark .ant-avatar:not(.ant-avatar-image) {
   background-color: var(--color-primary-600) !important;
+}
+
+.ant-avatar.ant-avatar-image {
+  background-color: transparent !important;
 }
