@@ -52,6 +52,9 @@ export const messagesApi = {
     return api.postForm<{ success: boolean }>(`${base}/${id}/edit`, data);
   },
   preview: (previewUrl: string) => api.getBlob(previewUrl),
+  deduplicateResources: () => api.post<{ merged: number; removed_images: number; saved_bytes: number; skipped: number }>(
+    `${base}/resources/deduplicate`,
+  ),
   approve: (id: number, target_ids?: number[]) =>
     api.post<{ success: boolean }>(`${base}/${id}/approve`, { target_ids }),
   reject: (id: number) => api.post<{ success: boolean }>(`${base}/${id}/reject`),

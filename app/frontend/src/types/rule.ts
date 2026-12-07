@@ -7,6 +7,7 @@ export interface ForwardRule {
   source_chat_name?: string;
   delivery_mode: 'auto' | 'manual';
   destination_ids: number[];
+  default_category_ids?: number[];
   delivery_targets: Array<{ id: number; name: string; target_type: 'telegram' | 'webhook' }>;
   
   // 功能开关
@@ -84,6 +85,7 @@ export interface CreateRuleDto {
   source_chat_name?: string;
   delivery_mode?: 'auto' | 'manual';
   destination_ids?: number[];
+  default_category_ids?: number[];
   
   // 功能开关
   is_active?: boolean;

@@ -47,6 +47,7 @@ def _invalid_pattern(pattern, is_regex, replacement=None):
 def _serialize_rule(rule, include_relations: bool = False):
     data = {
         "id": rule.id,
+        "default_category_ids": [c.id for c in rule.default_categories],
         "name": rule.name,
         "source_chat_id": rule.source_chat_id,
         "source_chat_name": rule.source_chat_name,
@@ -179,6 +180,8 @@ async def create_rule(request: Request):
             "rule": rule_data,
             "message": "规则创建成功"
         })
+    except ValueError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, status_code=400)
     except Exception as e:
         logger.error(f"创建规则失败: {e}")
         return JSONResponse(content={
@@ -257,6 +260,8 @@ async def update_rule(rule_id: int, request: Request):
             "rule": rule_data,
             "message": "规则更新成功"
         })
+    except ValueError as exc:
+        return JSONResponse({"success": False, "message": str(exc)}, status_code=400)
     except Exception as e:
         logger.error(f"更新规则失败: {e}")
         return JSONResponse(content={
@@ -824,7 +829,7 @@ async def export_rules(
         
         async for db in get_db():
             # 构建查询
-            query = select(ForwardRule).options(selectinload(ForwardRule.delivery_targets))
+            query = select(ForwardRule).options(selectinload(ForwardRule.delivery_targets), selectinload(ForwardRule.default_categories))
             if ids:
                 query = query.where(ForwardRule.id.in_(ids))
             
@@ -855,6 +860,7 @@ async def export_rules(
                 replacements = replacements_result.scalars().all()
                 
                 rule_data = {
+                    "default_category_names": [c.name for c in rule.default_categories],
                     "name": rule.name,
                     "source_chat_id": rule.source_chat_id,
                     "source_chat_name": rule.source_chat_name,
@@ -945,7 +951,7 @@ async def import_rules(
     需要登录认证
     """
     try:
-        from models import DeliveryTarget, ForwardRule, Keyword, ReplaceRule
+        from models import DeliveryTarget, ForwardRule, Keyword, ReplaceRule, MessageCategory
         from database import get_db
         from sqlalchemy import select
         
@@ -962,6 +968,9 @@ async def import_rules(
                 try:
                     # 创建规则（使用正确的字段名）
                     new_rule = ForwardRule(
+                        default_categories=list(await db.scalars(select(MessageCategory).where(
+                            MessageCategory.name.in_(rule_data.get("default_category_names", []))
+                        ))),
                         name=rule_data.get("name", ""),
                         source_chat_id=rule_data.get("source_chat_id", ""),
                         source_chat_name=rule_data.get("source_chat_name"),

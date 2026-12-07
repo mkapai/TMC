@@ -9,7 +9,7 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 LEGACY_REVISION = "20251021_add_notification_types_to_rules"
 PIPELINE_REVISION = "20260815_message_delivery_pipeline"
-HEAD_REVISION = "20261205_category_profile"
+HEAD_REVISION = "20261207_collection_resources"
 
 
 def _run_alembic(database: Path, revision: str) -> None:

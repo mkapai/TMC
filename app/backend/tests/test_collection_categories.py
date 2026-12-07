@@ -1,5 +1,7 @@
 import asyncio
+import re
 import sys
+from html import unescape
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,8 +14,9 @@ from api.routes import categories, messages
 from config import Config
 from database import get_db
 from filters import KeywordFilter, RegexReplacer
-from models import Keyword, MessageResource, QueuedMessage, ReplaceRule
+from models import Keyword, MessageCategory, MessageResource, QueuedMessage, ReplaceRule
 from services import resource_cache_service
+from services.business_services import ForwardRuleService
 from services.message_queue_service import MessageQueueError, MessageQueueService
 
 
@@ -30,6 +33,38 @@ def test_keyword_precedence_and_ordered_replacements():
         ReplaceRule(id=2, priority=1, pattern=r"item(\d+)", replacement=r"#\1.", is_regex=True, is_active=True),
     ]
     assert RegexReplacer().apply_replacements("item12", rules) == "#12"
+
+
+@pytest.mark.asyncio
+async def test_rule_defaults_and_bulk_membership(session_factory):
+    app = FastAPI()
+    app.include_router(categories.router, prefix="/categories")
+    app.include_router(messages.router, prefix="/messages")
+    service = MessageQueueService()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        a, b = [(await client.post("/categories", json={"name": name})).json()["id"] for name in ("A", "B")]
+        rule = await ForwardRuleService.create_rule("collect", "-100", "source", default_category_ids=[a, b])
+        assert [c.id for c in rule.default_categories] == [a, b]
+        first = await service.enqueue(rule, SimpleNamespace(id=1), "first", None)
+        await ForwardRuleService.update_rule(rule.id, default_category_ids=[b])
+        second = await service.enqueue(rule, SimpleNamespace(id=2), "second", None)
+
+        async def membership(message_id):
+            row = (await client.get(f"/messages/{message_id}")).json()["message"]
+            return [c["id"] for c in row["categories"]]
+
+        assert await membership(first) == [a, b]
+        assert await membership(second) == [b]
+        url = "/categories/bulk/memberships"
+        for mode, ids, expected in [("remove", [b], [[a], []]), ("add", [b], [[a, b], [b]]),
+                                    ("replace", [a], [[a], [a]]), ("replace", [], [[], []])]:
+            result = await client.put(url, json={"message_ids": [first, second], "mode": mode, "category_ids": ids})
+            assert result.status_code == 200
+            assert [await membership(first), await membership(second)] == expected
+        result = await client.put(url, json={"message_ids": [first, 99999], "category_ids": [b]})
+        assert result.status_code == 404
+        await service.enqueue(rule, SimpleNamespace(id=1), "edited", None, is_edited=True)
+        assert await membership(first) == []
 
 
 @pytest.mark.asyncio
@@ -126,7 +161,9 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
                               storage_path=str(vid_path), mime_type="application/octet-stream", file_size=2048, sha256="a2")
         doc = MessageResource(message_id=row.id, public_token="t-doc", file_name=doc_path.name,
                               storage_path=str(doc_path), mime_type="application/pdf", file_size=1536, sha256="a3")
-        db.add_all([img, vid, doc])
+        duplicate = MessageResource(message_id=row.id, public_token="t-copy", file_name="copy.png",
+                                    storage_path=str(img_path), mime_type="image/png", file_size=3, sha256="a1")
+        db.add_all([img, vid, doc, duplicate])
         await db.commit()
         msg_id, vid_id = row.id, vid.id
 
@@ -138,7 +175,7 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
         html_text = (await client.get(url)).text
         assert 'id="lightbox"' in html_text
         assert '<div class="album n2">' in html_text
-        assert 'data-kind="image"' in html_text
+        assert html_text.count('data-kind="image"') == 1
         assert 'data-kind="video"' in html_text
         assert '<video controls' not in html_text
         assert '<div class="attachments"><a class="document"' in html_text
@@ -151,6 +188,34 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
 
         paged_html = (await client.get(url, params={"before": msg_id + 1})).text
         assert "返回最新消息" in paged_html
+
+
+@pytest.mark.asyncio
+async def test_public_pages_show_twenty_distinct_messages(session_factory):
+    app = FastAPI()
+    app.include_router(categories.public, prefix="/public/categories")
+    async with session_factory() as db:
+        category = MessageCategory(name="Public", share_token="paged")
+        rows = [QueuedMessage(rule_name="rule", client_id="c", source_chat_id="1", source_message_id=i,
+                              status="pending_review", categories=[category]) for i in range(41)]
+        db.add_all(rows)
+        await db.commit()
+        expected = {str(row.id) for row in rows}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        url = "/public/categories/paged"
+        seen = []
+        for number, size in enumerate([20, 20, 1], start=1):
+            content = (await client.get(url)).text
+            ids = re.findall(r'<article id="post-(\d+)"', content)
+            assert len(ids) == size and f"第 {number} / 3 页" in content
+            assert ("上一页</a>" in content) == (number > 1)
+            seen.extend(ids)
+            next_link = re.search(r'<a href="([^"]+)">下一页</a>', content)
+            if number < 3:
+                url = unescape(next_link.group(1))
+            else:
+                assert next_link is None
+        assert set(seen) == expected
 
 
 @pytest.mark.asyncio

@@ -61,7 +61,9 @@ section:has(.album), section:has(.attachments) { width: 100% }
 .doc-size { flex: 0 0 auto; font-size: 12px; color: #64748b }
 footer { text-align: right; font-size: 12px; margin-top: 4px }
 footer a { color: #788793; text-decoration: none }
-.older, .empty { display: table; margin: 10px auto; padding: 5px 14px; border-radius: 18px; background: #496f60c9; color: white; font-size: 14px; text-decoration: none }
+.empty, main nav { display: table; margin: 10px auto; padding: 5px 14px; border-radius: 18px; background: #496f60; color: white; font-size: 14px }
+main nav { display: flex; gap: 14px; width: fit-content; align-items: center; flex-wrap: wrap; justify-content: center }
+main nav a { color: inherit }
 .lightbox { position: fixed; inset: 0; z-index: 1000; display: none; align-items: center; justify-content: center; padding: 20px; background: rgba(15, 23, 42, 0.74); backdrop-filter: blur(4px) }
 .lightbox.open { display: flex }
 .lightbox-dialog { width: min(92vw, 920px); max-height: 88vh; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden; background: #0f172a; color: #f8fafc; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45); border: 1px solid rgba(255, 255, 255, 0.12) }
@@ -97,7 +99,7 @@ footer a { color: #788793; text-decoration: none }
 }
 </style></head>
 <body><header><a class="bar" href="$base">$avatar$name</a></header>
-<main>$older$posts$newer</main>
+<main>$posts$pager</main>
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-hidden="true">
   <div class="lightbox-dialog">
     <div class="lightbox-header">

@@ -14,6 +14,12 @@ import bcrypt
 
 Base = declarative_base()
 
+rule_default_categories = Table(
+    'rule_default_categories', Base.metadata,
+    Column('rule_id', Integer, ForeignKey('forward_rules.id', ondelete='CASCADE'), primary_key=True),
+    Column('category_id', Integer, ForeignKey('message_categories.id', ondelete='CASCADE'), primary_key=True),
+)
+
 rule_delivery_targets = Table(
     'rule_delivery_targets',
     Base.metadata,
@@ -103,6 +109,7 @@ class ForwardRule(Base):
     updated_at = Column(DateTime, default=get_local_now, onupdate=get_local_now, comment='更新时间')
     
     # 关系
+    default_categories = relationship("MessageCategory", secondary=rule_default_categories, order_by="MessageCategory.id")
     keywords = relationship("Keyword", back_populates="rule", cascade="all, delete-orphan")
     replace_rules = relationship("ReplaceRule", back_populates="rule", cascade="all, delete-orphan")
     delivery_targets = relationship(
@@ -295,6 +302,7 @@ class DatabaseHelper:
             'queued_messages',
             'message_categories',
             'message_category_members',
+            'rule_default_categories',
             'message_resources',
             'delivery_jobs',
         ]
@@ -432,7 +440,10 @@ class MessageResource(Base):
     file_name = Column(String(500), nullable=False)
     mime_type = Column(String(200), nullable=True)
     file_size = Column(BigInteger, nullable=False, default=0)
-    sha256 = Column(String(64), nullable=False)
+    sha256 = Column(String(64), nullable=False, index=True)
+    telegram_media_key = Column(String(80), index=True)
+    # Hard links share the original file's token for physical cache accounting.
+    cache_group = Column(String(64))
     created_at = Column(DateTime, default=get_local_now, nullable=False)
 
     message = relationship("QueuedMessage", back_populates="resources")

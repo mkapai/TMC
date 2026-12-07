@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Modal, Popover, Select, Space, Tag, Tooltip, Typography, message } from 'antd';
+import { Button, Modal, Popover, Radio, Select, Space, Tag, Tooltip, Typography, message } from 'antd';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../services/api';
 import type { QueuedMessage } from '../../types/delivery';
@@ -88,15 +88,22 @@ export function CategoryTagsCell({
   );
 }
 
-export function AssignCategories({ row, onClose }: { row: QueuedMessage; onClose: () => void }) {
-  const [ids, setIds] = useState(row.categories.map(category => category.id));
+type AssignProps = ({ row: QueuedMessage; messageIds?: never } | { row?: never; messageIds: number[] }) & {
+  onClose: () => void;
+};
+
+export function AssignCategories({ row, messageIds, onClose }: AssignProps) {
+  const [ids, setIds] = useState<number[]>(row?.categories.map(category => category.id) || []);
+  const [mode, setMode] = useState<'add' | 'remove' | 'replace'>('add');
   const categories = useCategories();
   const client = useQueryClient();
   const save = useMutation({
-    mutationFn: () => api.put(base + '/messages/' + row.id, { category_ids: ids }),
+    mutationFn: () => row
+      ? api.put(base + '/messages/' + row.id, { category_ids: ids })
+      : api.put(base + '/bulk/memberships', { message_ids: messageIds, category_ids: ids, mode }),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ['messages'] });
-      client.invalidateQueries({ queryKey: ['message', row.id] });
+      client.invalidateQueries({ queryKey: ['message'] });
       message.success('外链分类已更新');
       onClose();
     },
@@ -105,11 +112,14 @@ export function AssignCategories({ row, onClose }: { row: QueuedMessage; onClose
   return (
     <Modal
       open
-      title={'消息 #' + row.id + ' 的外链分类'}
+      title={row ? '消息 #' + row.id + ' 的外链分类' : '批量修改 ' + messageIds.length + ' 条消息的外链分类'}
       onCancel={onClose}
       onOk={() => save.mutate()}
       confirmLoading={save.isPending}
+      okButtonProps={{ disabled: !row && mode !== 'replace' && !ids.length }}
     >
+      {!row && <Radio.Group value={mode} onChange={e => setMode(e.target.value)} style={{ marginBottom: 12 }}
+        options={[{ label: '添加分类', value: 'add' }, { label: '移除分类', value: 'remove' }, { label: '替换全部', value: 'replace' }]} />}
       <Select
         mode="multiple"
         showSearch
@@ -123,7 +133,7 @@ export function AssignCategories({ row, onClose }: { row: QueuedMessage; onClose
         onChange={setIds}
       />
       <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8, fontSize: 12 }}>
-        已选择 {ids.length} 个外链分类
+        {!row && mode === 'replace' ? (ids.length ? '所选消息的原有分类将全部替换。' : '将清空所选消息的全部分类。') : `已选择 ${ids.length} 个外链分类`}
       </Typography.Text>
     </Modal>
   );

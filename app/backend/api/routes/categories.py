@@ -5,11 +5,12 @@ import secrets
 from html import escape
 from pathlib import Path
 from string import Template
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -20,12 +21,14 @@ from telethon.tl.types import MessageEntityTextUrl
 
 from config import Config
 from database import get_db
-from models import MessageCategory, MessageResource, QueuedMessage, message_category_members
-from services.resource_cache_service import get_resource_cache
+from models import MessageCategory, MessageResource, QueuedMessage, message_category_members, rule_default_categories
+from services.business_services import resolve_categories
+from services.resource_cache_service import get_resource_cache, image_content_key
 
 router = APIRouter()
 public = APIRouter()
 template = Template((Path(__file__).with_name("category_preview.html")).read_text(encoding="utf8"))
+PREVIEW_PAGE_SIZE = 20
 
 
 class CategorySettings(BaseModel):
@@ -37,6 +40,11 @@ class CategorySettings(BaseModel):
 
 class Membership(BaseModel):
     category_ids: list[int]
+
+
+class BulkMembership(Membership):
+    message_ids: list[int] = Field(min_length=1)
+    mode: Literal["add", "remove", "replace"] = "replace"
 
 
 def serialize(category):
@@ -80,15 +88,27 @@ async def edit_category(category_id: int, payload: CategorySettings, db: AsyncSe
 
 @router.put("/messages/{message_id}")
 async def assign_categories(message_id: int, payload: Membership, db: AsyncSession = Depends(get_db)):
-    msg = await db.scalar(select(QueuedMessage).where(QueuedMessage.id == message_id)
-                          .options(selectinload(QueuedMessage.categories)))
-    if not msg:
+    return await assign_bulk(BulkMembership(message_ids=[message_id], category_ids=payload.category_ids), db)
+
+
+@router.put("/bulk/memberships")
+async def assign_bulk(payload: BulkMembership, db: AsyncSession = Depends(get_db)):
+    ids = set(payload.message_ids)
+    rows = list(await db.scalars(select(QueuedMessage).where(QueuedMessage.id.in_(ids))
+                                .options(selectinload(QueuedMessage.categories))))
+    if len(rows) != len(ids):
         raise HTTPException(404, "消息不存在")
-    ids = set(payload.category_ids)
-    selected = list(await db.scalars(select(MessageCategory).where(MessageCategory.id.in_(ids))))
-    if len(selected) != len(ids):
-        raise HTTPException(404, "分类不存在")
-    msg.categories = selected
+    try:
+        selected = set(await resolve_categories(db, payload.category_ids))
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    for row in rows:
+        if payload.mode == "replace":
+            row.categories = list(selected)
+        elif payload.mode == "add":
+            row.categories = list(set(row.categories) | selected)
+        else:
+            row.categories = list(set(row.categories) - selected)
     await db.commit()
     return {"success": True}
 
@@ -116,6 +136,7 @@ async def unshare(category_id: int, db: AsyncSession = Depends(get_db)):
 
 @router.delete("/{category_id}")
 async def remove(category_id: int, db: AsyncSession = Depends(get_db)):
+    await db.execute(delete(rule_default_categories).where(rule_default_categories.c.category_id == category_id))
     await db.execute(delete(message_category_members).where(message_category_members.c.category_id == category_id))
     await db.execute(delete(MessageCategory).where(MessageCategory.id == category_id))
     await db.commit()
@@ -177,7 +198,13 @@ def render_text(text):
 def render_post(msg, category_name, avatar, base):
     media_tiles = []
     doc_items = []
+    seen_images = set()
     for item in msg.resources:
+        image_key = image_content_key(item.file_name, item.mime_type, item.sha256)
+        if image_key:
+            if image_key in seen_images:
+                continue
+            seen_images.add(image_key)
         url = f"{base}/media/{item.id}"
         name = escape(item.file_name)
         kind = _media_kind(item)
@@ -223,24 +250,40 @@ async def shared_category(token, db):
 
 
 @public.get("/{token}", response_class=HTMLResponse)
-async def preview(token: str, before: int | None = Query(None, gt=0), db: AsyncSession = Depends(get_db)):
+async def preview(token: str, before: int | None = Query(None, gt=0), page: int = Query(1, ge=1),
+                  db: AsyncSession = Depends(get_db)):
     category = await shared_category(token, db)
     query = select(QueuedMessage).where(*visible(category.id))
     if before:
         query = query.where(QueuedMessage.id < before)
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    pages = max(1, (total + PREVIEW_PAGE_SIZE - 1) // PREVIEW_PAGE_SIZE)
+    page = min(page, pages)
     rows = list(await db.scalars(query.options(selectinload(QueuedMessage.resources))
-                                 .order_by(QueuedMessage.id.desc()).limit(31)))
+                                 .order_by(QueuedMessage.id.desc()).offset((page - 1) * PREVIEW_PAGE_SIZE)
+                                 .limit(PREVIEW_PAGE_SIZE)))
     base = f"/public/categories/{category.share_token}"
-    older = f'<a class="older" href="{base}?before={rows[29].id}">查看更早消息</a>' if len(rows) > 30 else ""
-    newer = f'<a class="older" href="{base}">返回最新消息</a>' if before else ""
+    # Keep the current window stable if new messages arrive while paging.
+    anchor = before or (rows[0].id + 1 if page == 1 and rows else None)
+    page_url = f"{base}?before={anchor}&amp;page=" if anchor else f"{base}?page="
+    navigation = []
+    if page > 1:
+        navigation.append(f'<a href="{page_url}{page - 1}">上一页</a>')
+    if pages > 1:
+        navigation.append(f'<span>第 {page} / {pages} 页</span>')
+    if page < pages:
+        navigation.append(f'<a href="{page_url}{page + 1}">下一页</a>')
+    if before:
+        navigation.append(f'<a href="{base}">返回最新消息</a>')
     name = category.display_name or category.name
     avatar = f'<span class="avatar">{escape(name[0])}</span>'
     if category.avatar_url:
         avatar = f'<img class="avatar" src="{escape(category.avatar_url)}" data-initial="{escape(name[0])}" alt="">'
-    posts = "".join(render_post(row, name, avatar, base) for row in reversed(rows[:30]))
-    page = template.substitute(name=escape(name), avatar=avatar, base=base,
-                               older=older, newer=newer, posts=posts or '<p class="empty">暂无消息</p>')
-    return HTMLResponse(page, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    posts = "".join(render_post(row, name, avatar, base) for row in reversed(rows))
+    pager = '<nav aria-label="消息分页">' + "".join(navigation) + "</nav>" if navigation else ""
+    content = template.substitute(name=escape(name), avatar=avatar, base=base,
+                                  pager=pager, posts=posts or '<p class="empty">暂无消息</p>')
+    return HTMLResponse(content, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 @public.get("/{token}/media/{resource_id}")

@@ -224,6 +224,7 @@ const MessageQueuePage: React.FC = () => {
   }, [pagination, filters.page]);
   const categories = useCategories();
   const [assignRow, setAssignRow] = useState<QueuedMessage>();
+  const [assignIds, setAssignIds] = useState<number[]>();
   const sources = useQuery({ queryKey: ['message-sources'], queryFn: messagesApi.sources });
   const targetsQuery = useQuery({ queryKey: ['delivery-targets'], queryFn: deliveryTargetsApi.list });
   const detailQuery = useQuery({
@@ -314,6 +315,18 @@ const MessageQueuePage: React.FC = () => {
     okText: '删除', okButtonProps: { danger: true }, cancelText: '取消',
     onOk: () => action.mutateAsync({ id, kind: 'delete' }),
   });
+  const deduplicate = useMutation({
+    mutationFn: messagesApi.deduplicateResources,
+    onSuccess: ({ merged, removed_images, saved_bytes, skipped }) => {
+      const summary = merged || removed_images
+        ? `已移除 ${removed_images} 张消息内重复图片，合并 ${merged} 份缓存文件，释放 ${saved_bytes.toLocaleString()} 字节`
+        : '没有发现重复图片或缓存文件';
+      if (skipped) notice.warning(`${summary}，跳过 ${skipped} 份不可处理的文件`);
+      else notice.success(summary);
+      refresh();
+    },
+    onError: (error: Error) => notice.error(error.message),
+  });
 
   const columns = [
     { title: '状态', dataIndex: 'status', width: 100, render: (value: QueueMessageStatus) => <Tag color={statusLabels[value]?.color}>{statusLabels[value]?.text || value}</Tag> },
@@ -374,9 +387,15 @@ const MessageQueuePage: React.FC = () => {
     <div>
       <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 16 }}>
         <Title level={2} style={{ margin: 0 }}>消息列表</Title>
-        <Button icon={<ReloadOutlined />} onClick={() => refresh()}>刷新</Button>
+        <Space>
+          <Tooltip title="每条消息保留首张相同图片。移除的副本附件链接将失效，同时合并重复缓存文件。">
+            <Button loading={deduplicate.isPending} onClick={() => deduplicate.mutate()}>一键资源去重</Button>
+          </Tooltip>
+          <Button icon={<ReloadOutlined />} onClick={() => refresh()}>刷新</Button>
+        </Space>
       </Space>
       {assignRow && <AssignCategories key={assignRow.id} row={assignRow} onClose={() => setAssignRow(undefined)} />}
+      {assignIds && <AssignCategories messageIds={assignIds} onClose={() => setAssignIds(undefined)} />}
       <Form layout="inline" style={{ marginBottom: 16, rowGap: 10 }}>
         <Form.Item><Select allowClear showSearch optionFilterProp="label" placeholder="采集来源" style={{ width: 240 }}
           options={sources.data?.map(s => ({ value: JSON.stringify([s.client_id, s.id]), label: s.name + ' · ' + s.client_id }))}
@@ -392,6 +411,7 @@ const MessageQueuePage: React.FC = () => {
       {listQuery.isError && <Alert type="error" showIcon style={{ marginBottom: 16 }} message={listQuery.error.message} />}
       {selected.length > 0 && <Space style={{ marginBottom: 12 }}>
         <Text>已选择 {selected.length} 条</Text>
+        <Button onClick={() => setAssignIds(selected.map(Number))}>批量修改分类</Button>
         <Button onClick={() => bulk.mutate('retry')}>批量重试</Button>
         <Button danger onClick={() => Modal.confirm({ title: '批量删除消息？', content: '缓存资源和公开链接也会被删除。', okButtonProps: { danger: true }, onOk: () => bulk.mutateAsync('delete') })}>批量删除</Button>
       </Space>}

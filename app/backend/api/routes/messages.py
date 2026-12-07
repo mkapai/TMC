@@ -220,6 +220,11 @@ async def preview_message_resource(resource_id: int, db: AsyncSession = Depends(
     )
 
 
+@router.post("/resources/deduplicate")
+async def deduplicate_resources(db: AsyncSession = Depends(get_db)):
+    return await get_resource_cache().deduplicate(db)
+
+
 @router.get("/{message_id}")
 async def get_message(message_id: int, db: AsyncSession = Depends(get_db)):
     message = (await db.execute(

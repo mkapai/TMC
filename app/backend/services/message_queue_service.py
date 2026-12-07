@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from database import db_manager
-from models import DeliveryJob, DeliveryTarget, ForwardRule, QueuedMessage, get_local_now
+from models import DeliveryJob, DeliveryTarget, ForwardRule, MessageCategory, QueuedMessage, get_local_now, rule_default_categories
 from services.resource_cache_service import get_resource_cache
 
 
@@ -250,6 +250,10 @@ class MessageQueueService:
                 getattr(sender, "last_name", None),
             ])).strip() or None
             queued = QueuedMessage(
+                categories=list(await db.scalars(
+                    select(MessageCategory).join(rule_default_categories)
+                    .where(rule_default_categories.c.rule_id == rule.id)
+                )),
                 rule_id=rule.id,
                 rule_name=rule.name,
                 client_id=rule.client_id,
@@ -459,9 +463,9 @@ class MessageQueueService:
                 for resource in removed_resources:
                     await db.delete(resource)
                 for upload in upload_files:
-                    uploaded_resources.append(
-                        await cache.cache_uploaded_file(db, message, upload)
-                    )
+                    resource = await cache.cache_uploaded_file(db, message, upload)
+                    if resource:
+                        uploaded_resources.append(resource)
 
                 if remove_ids or uploaded_resources:
                     final_resources = retained_resources + uploaded_resources

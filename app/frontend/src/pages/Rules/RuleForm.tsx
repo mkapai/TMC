@@ -24,6 +24,7 @@ import {
 } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { rulesApi } from '../../services/rules';
+import { useCategories } from '../../services/categories';
 import { chatsApi } from '../../services/chats';
 import { clientsApi } from '../../services/clients';
 import type { CreateRuleDto, UpdateRuleDto } from '../../types/rule';
@@ -38,6 +39,7 @@ const RuleForm: React.FC = () => {
   const navigate = useNavigate();
   const preset = new URLSearchParams(window.location.search);
   const queryClient = useQueryClient();
+  const categories = useCategories();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
 
@@ -148,6 +150,7 @@ const RuleForm: React.FC = () => {
         name: values.name,
         source_chat_id: values.source_chat_id,
         source_chat_name: sourceChatName,
+        default_category_ids: values.default_category_ids || [],
 
         
         // 功能开关
@@ -281,6 +284,12 @@ const RuleForm: React.FC = () => {
         </Row>
 
         <Divider orientation="left">采集配置</Divider>
+
+        <Form.Item label="默认外链分类" name="default_category_ids" extra="新采集的消息会加入所选分类。">
+          <Select mode="multiple" allowClear showSearch optionFilterProp="label"
+            loading={categories.isLoading} placeholder="选择一个或多个外链分类"
+            options={categories.data?.map(c => ({ value: c.id, label: c.name }))} />
+        </Form.Item>
 
         <Row gutter={24}>
           <Col span={12}>

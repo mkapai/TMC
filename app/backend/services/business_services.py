@@ -14,7 +14,7 @@ from functools import lru_cache
 import time
 
 from database import get_db
-from models import DeliveryTarget, ForwardRule, Keyword, ReplaceRule, UserSession, BotSettings, rule_delivery_targets
+from models import DeliveryTarget, ForwardRule, Keyword, ReplaceRule, UserSession, BotSettings, MessageCategory, rule_default_categories, rule_delivery_targets
 from filters import KeywordFilter, RegexReplacer, MessageProcessor
 from timezone_utils import get_user_now, rule_time_to_database_time
 
@@ -47,6 +47,16 @@ def cache_result(ttl: int = 300):
         return wrapper
     return decorator
 
+async def resolve_categories(db, category_ids):
+    if not isinstance(category_ids, list) or any(type(value) is not int for value in category_ids):
+        raise ValueError("分类 ID 必须为整数列表")
+    ids = set(category_ids)
+    categories = list(await db.scalars(select(MessageCategory).where(MessageCategory.id.in_(ids)))) if ids else []
+    if len(categories) != len(ids):
+        raise ValueError("所选外链分类不存在")
+    return categories
+
+
 class ForwardRuleService:
     """转发规则服务"""
     
@@ -72,6 +82,7 @@ class ForwardRuleService:
         kwargs['delivery_mode'] = 'manual'
         async for db in get_db():
             rule = ForwardRule(
+                default_categories=await resolve_categories(db, kwargs.pop('default_category_ids', [])),
                 name=name,
                 source_chat_id=source_chat_id,
                 source_chat_name=source_chat_name,
@@ -79,7 +90,7 @@ class ForwardRuleService:
             )
             db.add(rule)
             await db.commit()
-            await db.refresh(rule, attribute_names=["delivery_targets"])
+            await db.refresh(rule, attribute_names=["delivery_targets", "default_categories"])
             
             logger.info(f"✅ 创建转发规则成功: {rule.name}, ID: {rule.id}")
             return rule
@@ -89,6 +100,7 @@ class ForwardRuleService:
         """根据ID获取规则"""
         async for db in get_db():
             stmt = select(ForwardRule).where(ForwardRule.id == rule_id).options(
+                selectinload(ForwardRule.default_categories),
                 selectinload(ForwardRule.keywords),
                 selectinload(ForwardRule.replace_rules),
                 selectinload(ForwardRule.delivery_targets),
@@ -134,7 +146,7 @@ class ForwardRuleService:
             stmt = (
                 select(ForwardRule)
                 .where(*filters)
-                .options(selectinload(ForwardRule.delivery_targets))
+                .options(selectinload(ForwardRule.delivery_targets), selectinload(ForwardRule.default_categories))
                 .order_by(ForwardRule.created_at.desc(), ForwardRule.id.desc())
                 .offset((page - 1) * page_size)
                 .limit(page_size)
@@ -186,6 +198,13 @@ class ForwardRuleService:
                     before_result = await db.execute(before_stmt)
                     before_value = before_result.scalar_one_or_none()
                     logger.info(f"🔍 更新前规则状态: rule_id={rule_id}, is_active={before_value}")
+                    if 'default_category_ids' in kwargs and before_value is not None:
+                        categories = await resolve_categories(db, kwargs.pop('default_category_ids'))
+                        await db.execute(delete(rule_default_categories).where(rule_default_categories.c.rule_id == rule_id))
+                        if categories:
+                            await db.execute(rule_default_categories.insert(), [
+                                {"rule_id": rule_id, "category_id": category.id} for category in categories
+                            ])
                     
                     stmt = update(ForwardRule).where(ForwardRule.id == rule_id).values(**kwargs)
                     result = await db.execute(stmt)
@@ -214,6 +233,8 @@ class ForwardRuleService:
                     await db.rollback()
                     raise
                     
+        except ValueError:
+            raise
         except Exception as e:
             logger.error(f"❌ 数据库连接异常: {e}")
             return False
@@ -248,6 +269,7 @@ class ForwardRuleService:
                     )
 
                     # 删除规则
+                    await db.execute(delete(rule_default_categories).where(rule_default_categories.c.rule_id == rule_id))
                     stmt = delete(ForwardRule).where(ForwardRule.id == rule_id)
                     result = await db.execute(stmt)
                     await db.commit()
@@ -287,6 +309,10 @@ class ForwardRuleService:
                     enable_link_preview=source_rule.enable_link_preview
                 )
                 await db.execute(stmt)
+                target = await db.get(ForwardRule, target_rule_id, options=[selectinload(ForwardRule.default_categories)])
+                target.default_categories = list(await db.scalars(select(MessageCategory).where(
+                    MessageCategory.id.in_([c.id for c in source_rule.default_categories])
+                )))
                 
                 # 复制关键词
                 await KeywordService.copy_keywords(source_rule_id, target_rule_id)
@@ -298,6 +324,7 @@ class ForwardRuleService:
             else:
                 # 创建新规则
                 new_rule = ForwardRule(
+                    default_categories=list(source_rule.default_categories),
                     name=f"{source_rule.name}_copy",
                     source_chat_id=source_rule.source_chat_id,
                     source_chat_name=source_rule.source_chat_name,
