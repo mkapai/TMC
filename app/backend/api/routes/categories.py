@@ -7,8 +7,8 @@ from pathlib import Path
 from string import Template
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -209,6 +209,7 @@ def render_post(msg, category_name, avatar, base):
         name = escape(item.file_name)
         kind = _media_kind(item)
         if kind == "image":
+            url = f"{url}?v={item.sha256}"
             media_tiles.append(
                 f'<a class="media-tile is-image" href="{url}" target="_blank" rel="noopener noreferrer" '
                 f'data-kind="image" data-src="{url}" data-name="{name}">'
@@ -287,7 +288,8 @@ async def preview(token: str, before: int | None = Query(None, gt=0), page: int 
 
 
 @public.get("/{token}/media/{resource_id}")
-async def media(token: str, resource_id: int, db: AsyncSession = Depends(get_db)):
+async def media(token: str, resource_id: int, request: Request, v: str | None = None,
+                db: AsyncSession = Depends(get_db)):
     category = await shared_category(token, db)
     item = await db.scalar(select(MessageResource).join(QueuedMessage)
                            .where(MessageResource.id == resource_id, *visible(category.id)))
@@ -298,7 +300,17 @@ async def media(token: str, resource_id: int, db: AsyncSession = Depends(get_db)
         raise HTTPException(404, "附件不存在")
     mime = _resolved_mime(item)
     inline = mime in INLINE_MEDIA_TYPES
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+               "Content-Security-Policy": "sandbox"}
+    if inline and mime.startswith("image/"):
+        if v is not None and v != item.sha256:
+            raise HTTPException(404, "图片版本不存在")
+        etag = f'"{item.sha256}"'
+        headers["ETag"] = etag
+        headers["Cache-Control"] = "private, max-age=86400, immutable" if v else "private, no-cache"
+        validators = request.headers.get("if-none-match", "").split(",")
+        if any(tag.strip().removeprefix("W/") in (etag, "*") for tag in validators):
+            return Response(status_code=304, headers=headers)
     return FileResponse(path, media_type=mime, filename=item.file_name,
                         content_disposition_type="inline" if inline else "attachment",
-                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                                 "Content-Security-Policy": "sandbox"})
+                        headers=headers)

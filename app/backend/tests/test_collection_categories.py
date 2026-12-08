@@ -121,8 +121,18 @@ async def test_shared_membership_and_attachment_access(session_factory, tmp_path
         cleared = await client.put(f"/api/categories/{first['id']}", json={"name": "News"})
         assert cleared.json()["avatar_url"] is None
         assert "<title>News</title>" in (await client.get(url)).text
+        image_url = f"{media_url}?v=123"
+        assert f'src="{image_url}"' in page and f'data-src="{image_url}"' in page
+        image = await client.get(image_url)
+        assert image.content == b"photo"
+        assert image.headers["cache-control"] == "private, max-age=86400, immutable"
+        conditional = {"If-None-Match": image.headers["etag"]}
+        cached = await client.get(image_url, headers=conditional)
+        assert cached.status_code == 304 and cached.content == b""
         assert (await client.get(media_url)).content == b"photo"
+        assert (await client.get(media_url + "?v=outdated")).status_code == 404
         await client.put(memberships, json={"category_ids": [second["id"]]})
+        assert (await client.get(image_url, headers=conditional)).status_code == 404
         assert (await client.get(media_url)).status_code == 404
         assert "暂无消息" in (await client.get(url)).text
         await client.delete(share)
