@@ -23,6 +23,13 @@ import {
 
 const { Title, Text, Paragraph, Link } = Typography;
 
+const messageTime = (row: QueuedMessage) => dayjs(row.source_created_at || row.created_at);
+const editValues = (row: QueuedMessage) => ({
+  text: row.processed_text || '',
+  target_ids: row.selected_target_ids,
+  source_created_at: messageTime(row),
+});
+
 const statusLabels: Record<QueueMessageStatus, { text: string; color: string }> = {
   ingesting: { text: '摄取中', color: 'processing' },
   ingest_failed: { text: '下载失败', color: 'error' },
@@ -236,10 +243,7 @@ const MessageQueuePage: React.FC = () => {
 
   useEffect(() => {
     if (detailQuery.data) {
-      form.setFieldsValue({
-        text: detailQuery.data.processed_text || '',
-        target_ids: detailQuery.data.selected_target_ids,
-      });
+      form.setFieldsValue(editValues(detailQuery.data));
       setRemovedResourceIds([]);
       setNewFiles([]);
     }
@@ -268,9 +272,11 @@ const MessageQueuePage: React.FC = () => {
     onError: (error: Error) => notice.error(error.message),
   });
   const save = useMutation({
-    mutationFn: async ({ values, push }: { values: { text: string; target_ids: number[] }; push: boolean }) => {
+    mutationFn: async ({ values, push }: { values: ReturnType<typeof editValues>; push: boolean }) => {
       await messagesApi.edit(detailId!, {
         text: values.text,
+        source_created_at: detailQuery.data && !values.source_created_at.isSame(messageTime(detailQuery.data), 'second')
+          ? values.source_created_at.format('YYYY-MM-DDTHH:mm:ss') : undefined,
         target_ids: values.target_ids || [],
         remove_resource_ids: removedResourceIds,
         files: newFiles
@@ -342,7 +348,7 @@ const MessageQueuePage: React.FC = () => {
     { title: '类型', dataIndex: 'message_type', width: 90, render: (value: string) => value === 'album' ? '相册' : value },
     { title: '最终文本', dataIndex: 'processed_text', ellipsis: true },
     { title: '资源', dataIndex: 'resources', width: 70, render: (value: QueuedMessage['resources']) => value.length },
-    { title: '时间', dataIndex: 'created_at', width: 170, render: (value: string) => dayjs(value).format('YYYY-MM-DD HH:mm:ss') },
+    { title: '消息时间', width: 170, render: (_, row: QueuedMessage) => messageTime(row).format('YYYY-MM-DD HH:mm:ss') },
     {
       title: '操作', width: 330, fixed: 'right' as const,
       render: (_: unknown, row: QueuedMessage) => (
@@ -417,13 +423,14 @@ const MessageQueuePage: React.FC = () => {
       </Space>}
       <Table rowKey="id" loading={listQuery.isLoading} dataSource={listQuery.data?.messages || []} columns={columns} scroll={{ x: 1200 }} rowSelection={{ selectedRowKeys: selected, onChange: setSelected }} pagination={{ current: filters.page, pageSize: filters.page_size, total: listQuery.data?.pagination.total, showSizeChanger: true, onChange: (page, page_size) => setFilters(value => ({ ...value, page, page_size })) }} />
 
-      <Drawer title={detail ? `消息 #${detail.id}` : '消息详情'} open={Boolean(detailId)} width="min(880px, 100vw)" onClose={() => { setDetailId(undefined); setEditing(false); setRemovedResourceIds([]); setNewFiles([]); }} extra={editable && <Button icon={<EditOutlined />} onClick={() => { if (editing) { setRemovedResourceIds([]); setNewFiles([]); form.setFieldsValue({ text: detail?.processed_text || '', target_ids: detail?.selected_target_ids || [] }); } setEditing(value => !value); }}>{editing ? '取消编辑' : '编辑'}</Button>}>
+      <Drawer title={detail ? `消息 #${detail.id}` : '消息详情'} open={Boolean(detailId)} width="min(880px, 100vw)" onClose={() => { setDetailId(undefined); setEditing(false); setRemovedResourceIds([]); setNewFiles([]); }} extra={editable && <Button icon={<EditOutlined />} onClick={() => { if (editing && detail) { setRemovedResourceIds([]); setNewFiles([]); form.setFieldsValue(editValues(detail)); } setEditing(value => !value); }}>{editing ? '取消编辑' : '编辑'}</Button>}>
         {detail && <>
           <Descriptions column={2} size="small" bordered>
             <Descriptions.Item label="状态"><Tag color={statusLabels[detail.status]?.color}>{statusLabels[detail.status]?.text || detail.status}</Tag></Descriptions.Item>
             <Descriptions.Item label="规则">{detail.rule_name}</Descriptions.Item>
             <Descriptions.Item label="来源">{detail.source_chat_name || detail.source_chat_id}</Descriptions.Item>
             <Descriptions.Item label="消息 ID">{detail.source_message_id}</Descriptions.Item>
+            <Descriptions.Item label="消息时间">{messageTime(detail).format('YYYY-MM-DD HH:mm:ss')}</Descriptions.Item>
             <Descriptions.Item label="发送者">{detail.sender_name || detail.sender_username || detail.sender_id || '-'}</Descriptions.Item>
             <Descriptions.Item label="外链分类" span={2}>
               <Space wrap size={[6, 6]} align="center">
@@ -437,6 +444,9 @@ const MessageQueuePage: React.FC = () => {
             </Descriptions.Item>
           </Descriptions>
           {editing ? <Form form={form} layout="vertical" style={{ marginTop: 20 }}>
+            <Form.Item label="消息时间" name="source_created_at" rules={[{ required: true, message: '请选择消息时间' }]}>
+              <DatePicker showTime allowClear={false} format="YYYY-MM-DD HH:mm:ss" />
+            </Form.Item>
             <Form.Item label="最终文本" name="text"><Input.TextArea rows={8} /></Form.Item>
             <Form.Item label="发送目标" name="target_ids"><Select mode="multiple" optionFilterProp="label" placeholder="选择预设发送目标" options={messageTargetOptions(targetsQuery.data || [])} /></Form.Item>
             <Title level={5}>现有附件 · {detail.resources.length}</Title>

@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -252,21 +252,32 @@ async def shared_category(token, db):
 
 @public.get("/{token}", response_class=HTMLResponse)
 async def preview(token: str, before: int | None = Query(None, gt=0), page: int = Query(1, ge=1),
-                  db: AsyncSession = Depends(get_db)):
+                  snapshot: int | None = Query(None, gt=0), db: AsyncSession = Depends(get_db)):
     category = await shared_category(token, db)
     query = select(QueuedMessage).where(*visible(category.id))
+    message_time = func.coalesce(QueuedMessage.source_created_at, QueuedMessage.created_at)
     if before:
-        query = query.where(QueuedMessage.id < before)
-    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+        # Timestamp links use before=post_id+1 and should end at the linked post.
+        cutoff = await db.scalar(query.with_only_columns(message_time).where(QueuedMessage.id == before - 1))
+        if cutoff is not None:
+            query = query.where(tuple_(message_time, QueuedMessage.id) <= (cutoff, before - 1))
+        else:
+            query = query.where(QueuedMessage.id < before)
+    if snapshot:
+        query = query.where(QueuedMessage.id <= snapshot)
+    total, max_id = (await db.execute(query.with_only_columns(func.count(QueuedMessage.id),
+                                                             func.max(QueuedMessage.id)))).one()
     pages = max(1, (total + PREVIEW_PAGE_SIZE - 1) // PREVIEW_PAGE_SIZE)
     page = min(page, pages)
     rows = list(await db.scalars(query.options(selectinload(QueuedMessage.resources))
-                                 .order_by(QueuedMessage.id.desc()).offset((page - 1) * PREVIEW_PAGE_SIZE)
+                                 .order_by(message_time.desc(), QueuedMessage.id.desc()).offset((page - 1) * PREVIEW_PAGE_SIZE)
                                  .limit(PREVIEW_PAGE_SIZE)))
     base = f"/public/categories/{category.share_token}"
     # Keep the current window stable if new messages arrive while paging.
-    anchor = before or (rows[0].id + 1 if page == 1 and rows else None)
-    page_url = f"{base}?before={anchor}&amp;page=" if anchor else f"{base}?page="
+    page_url = f"{base}?snapshot={snapshot or max_id}&amp;" if max_id else f"{base}?"
+    if before:
+        page_url += f"before={before}&amp;"
+    page_url += "page="
     navigation = []
     if page > 1:
         navigation.append(f'<a href="{page_url}{page - 1}">上一页</a>')
@@ -274,7 +285,7 @@ async def preview(token: str, before: int | None = Query(None, gt=0), page: int 
         navigation.append(f'<span>第 {page} / {pages} 页</span>')
     if page < pages:
         navigation.append(f'<a href="{page_url}{page + 1}">下一页</a>')
-    if before:
+    if before or page > 1:
         navigation.append(f'<a href="{base}">返回最新消息</a>')
     name = category.display_name or category.name
     avatar = f'<span class="avatar">{escape(name[0])}</span>'

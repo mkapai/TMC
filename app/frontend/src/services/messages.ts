@@ -17,6 +17,7 @@ export interface MessageFilters {
 
 export interface MessageResourceEdit {
   text: string;
+  source_created_at?: string;
   target_ids: number[];
   remove_resource_ids: number[];
   files: File[];
@@ -45,6 +46,7 @@ export const messagesApi = {
   edit: (id: number, input: MessageResourceEdit) => {
     const data = new FormData();
     data.append('text', input.text);
+    if (input.source_created_at) data.append('source_created_at', input.source_created_at);
     data.append('target_ids', JSON.stringify(input.target_ids));
     data.append('remove_resource_ids', JSON.stringify(input.remove_resource_ids));
     data.append('push', String(input.push));

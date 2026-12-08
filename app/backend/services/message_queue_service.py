@@ -3,7 +3,7 @@ import asyncio
 import hashlib
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
 from sqlalchemy import or_, select, update
@@ -396,6 +396,7 @@ class MessageQueueService:
         push: bool = False,
         remove_resource_ids: Optional[list[int]] = None,
         upload_files: Optional[Iterable] = None,
+        source_created_at: Optional[datetime] = None,
     ) -> None:
         async with db_manager.async_session() as db:
             message = (await db.execute(
@@ -453,6 +454,10 @@ class MessageQueueService:
                 message.error_message = None
 
             message.processed_text = text
+            if source_created_at is not None:
+                if source_created_at.tzinfo is not None:
+                    source_created_at = source_created_at.astimezone(timezone.utc).replace(tzinfo=None)
+                message.source_created_at = source_created_at
             message.content_hash = self.content_hash(text)
             message.selected_target_ids = json.dumps(selected)
             message.updated_at = get_local_now()

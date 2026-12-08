@@ -23,6 +23,7 @@ class MessageUpdate(BaseModel):
     text: str
     target_ids: list[int]
     push: bool = False
+    source_created_at: Optional[datetime] = None
 
 
 class MessageApproval(BaseModel):
@@ -243,6 +244,7 @@ async def update_message(message_id: int, payload: MessageUpdate):
             payload.text,
             payload.target_ids,
             push=payload.push,
+            source_created_at=payload.source_created_at,
         )
         return {"success": True}
     except (MessageQueueError, ResourceCacheError) as exc:
@@ -257,6 +259,7 @@ async def edit_message_with_resources(
     remove_resource_ids: str = Form("[]"),
     push: bool = Form(False),
     files: list[UploadFile] = File(default=[]),
+    source_created_at: Optional[datetime] = Form(None),
 ):
     try:
         parsed_target_ids = json.loads(target_ids)
@@ -274,6 +277,7 @@ async def edit_message_with_resources(
             push=push,
             remove_resource_ids=parsed_remove_ids,
             upload_files=files,
+            source_created_at=source_created_at,
         )
         return {"success": True}
     except (MessageQueueError, ResourceCacheError) as exc:

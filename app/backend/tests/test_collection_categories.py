@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta
 import re
 import sys
 from html import unescape
@@ -201,6 +202,32 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
 
 
 @pytest.mark.asyncio
+async def test_edit_message_time_reorders_public_preview(session_factory):
+    app = FastAPI()
+    app.include_router(messages.router, prefix="/messages")
+    app.include_router(categories.public, prefix="/public/categories")
+    async with session_factory() as db:
+        category = MessageCategory(name="News", share_token="edit-time")
+        rows = [QueuedMessage(rule_name="rule", client_id="c", source_chat_id="1", source_message_id=i,
+                              source_created_at=datetime(2026, 1, i), categories=[category],
+                              status="pending_review") for i in (1, 2)]
+        db.add_all(rows)
+        await db.commit()
+        first, second = [row.id for row in rows]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        path = f"/messages/{first}"
+        changed = "2026-01-03T09:10:11"
+        result = await client.post(f"{path}/edit", data={"text": "edited", "target_ids": "[]",
+                                                        "source_created_at": changed})
+        assert result.status_code == 200
+        assert (await client.patch(path, json={"text": "text only", "target_ids": []})).status_code == 200
+        assert (await client.get(path)).json()["message"]["source_created_at"] == changed
+        preview = (await client.get("/public/categories/edit-time")).text
+        assert f'datetime="{changed}"' in preview
+        assert preview.index(f'<article id="post-{second}"') < preview.index(f'<article id="post-{first}"')
+
+
+@pytest.mark.asyncio
 async def test_public_pages_show_twenty_distinct_messages(session_factory):
     app = FastAPI()
     app.include_router(categories.public, prefix="/public/categories")
@@ -208,9 +235,14 @@ async def test_public_pages_show_twenty_distinct_messages(session_factory):
         category = MessageCategory(name="Public", share_token="paged")
         rows = [QueuedMessage(rule_name="rule", client_id="c", source_chat_id="1", source_message_id=i,
                               status="pending_review", categories=[category]) for i in range(41)]
+        start = datetime(2026, 1, 1)
+        for i, row in enumerate(rows):
+            # Backfill out of order, including ties and a missing Telegram timestamp.
+            row.created_at = start + timedelta(days=30)
+            row.source_created_at = start + timedelta(days=(41 - i) // 2) if i else None
         db.add_all(rows)
         await db.commit()
-        expected = {str(row.id) for row in rows}
+        expected = sorted(rows, key=lambda row: (row.source_created_at or row.created_at, row.id), reverse=True)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         url = "/public/categories/paged"
         seen = []
@@ -218,6 +250,8 @@ async def test_public_pages_show_twenty_distinct_messages(session_factory):
             content = (await client.get(url)).text
             ids = re.findall(r'<article id="post-(\d+)"', content)
             assert len(ids) == size and f"第 {number} / 3 页" in content
+            offset = (number - 1) * 20
+            assert ids == [str(row.id) for row in reversed(expected[offset:offset + 20])]
             assert ("上一页</a>" in content) == (number > 1)
             seen.extend(ids)
             next_link = re.search(r'<a href="([^"]+)">下一页</a>', content)
@@ -225,7 +259,10 @@ async def test_public_pages_show_twenty_distinct_messages(session_factory):
                 url = unescape(next_link.group(1))
             else:
                 assert next_link is None
-        assert set(seen) == expected
+        assert len(set(seen)) == 41
+        oldest = expected[-1]
+        linked = await client.get("/public/categories/paged", params={"before": oldest.id + 1})
+        assert re.findall(r'<article id="post-(\d+)"', linked.text) == [str(oldest.id)]
 
 
 @pytest.mark.asyncio
