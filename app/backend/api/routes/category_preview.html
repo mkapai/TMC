@@ -23,7 +23,7 @@ section > strong { display: block; font-size: 14px; margin-bottom: 3px }
 .album.n1 { display: block }
 .album .media-tile { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; background: #0f172a; text-decoration: none }
 .album.n1 .media-tile { display: flex; align-items: center; justify-content: center; max-height: 480px }
-.album.n1 img, .album.n1 video { display: block; width: 100%; height: auto; max-height: 480px; object-fit: contain; background: #0f172a }
+.album.n1 img, .album.n1 video { display: block; width: 100%; height: auto; aspect-ratio: auto 16 / 9; max-height: 480px; object-fit: contain; background: #0f172a }
 .album:not(.n1) img, .album:not(.n1) video { display: block; width: 100%; height: 100%; object-fit: cover; background: #0f172a; transition: transform .22s ease }
 .album:not(.n1) .media-tile.is-image:hover img { transform: scale(1.03) }
 .album .media-tile.is-image { cursor: zoom-in }
@@ -230,15 +230,62 @@ main nav a { color: inherit }
     return m + ':' + (s < 10 ? '0' : '') + s;
   }
 
-  Array.prototype.forEach.call(document.querySelectorAll('.media-tile.is-video video'), function (video) {
-    var updateMeta = function () {
-      var label = formatDuration(video.duration);
-      var meta = video.parentElement && video.parentElement.querySelector('.video-meta');
-      if (label && meta) meta.textContent = label;
-    };
-    if (video.readyState >= 1) updateMeta();
-    else video.addEventListener('loadedmetadata', updateMeta, { once: true });
-  });
+  var pending = Array.from(document.querySelectorAll('.media-tile'));
+  var activePreviews = 0;
+  var frame = 0;
+
+  function schedulePreviews() {
+    if (pending.length && !frame) frame = requestAnimationFrame(loadNearestPreviews);
+  }
+
+  function startPreview(tile, visible) {
+    var video = tile.dataset.kind === 'video';
+    var media = tile.querySelector(video ? 'video' : 'img');
+    var ready = video ? 'loadeddata' : 'load';
+    // Some mobile browsers defer media events. Keep the rest of the queue moving.
+    var timeout = setTimeout(finish, 10000);
+    function finish() {
+      clearTimeout(timeout);
+      media.removeEventListener(ready, finish);
+      media.removeEventListener('error', finish);
+      activePreviews--;
+      schedulePreviews();
+    }
+    activePreviews++;
+    media.addEventListener(ready, finish);
+    media.addEventListener('error', finish);
+    if (video) {
+      media.addEventListener('loadedmetadata', function () {
+        var label = formatDuration(media.duration);
+        if (label) tile.querySelector('.video-meta').textContent = label;
+      }, { once: true });
+      // Ask for a frame near the start, including on browsers that only preload metadata.
+      media.src = tile.href + '#t=0.001';
+    } else {
+      media.fetchPriority = visible ? 'high' : 'low';
+      media.src = tile.href;
+    }
+  }
+
+  function loadNearestPreviews() {
+    frame = 0;
+    if (activePreviews >= 4) return;
+    var ranked = pending.map(function (tile) {
+      var rect = tile.getBoundingClientRect();
+      return { tile: tile, distance: Math.max(0, -rect.bottom, rect.top - window.innerHeight) };
+    }).sort(function (a, b) { return a.distance - b.distance; });
+    for (var entry of ranked) {
+      var visible = entry.distance === 0;
+      // Leave two slots available when scrolling brings new tiles into view.
+      if (activePreviews >= (visible ? 4 : 2)) break;
+      pending.splice(pending.indexOf(entry.tile), 1);
+      startPreview(entry.tile, visible);
+    }
+  }
+
+  window.addEventListener('scroll', schedulePreviews, { passive: true });
+  window.addEventListener('resize', schedulePreviews);
+  schedulePreviews();
 
   function replaceFailedAvatar(img) {
     var initial = img.getAttribute('data-initial') || '?';

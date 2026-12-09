@@ -208,18 +208,19 @@ def render_post(msg, category_name, avatar, base):
         url = f"{base}/media/{item.id}"
         name = escape(item.file_name)
         kind = _media_kind(item)
-        if kind == "image":
+        if kind in ("image", "video"):
             url = f"{url}?v={item.sha256}"
+        if kind == "image":
             media_tiles.append(
                 f'<a class="media-tile is-image" href="{url}" target="_blank" rel="noopener noreferrer" '
                 f'data-kind="image" data-src="{url}" data-name="{name}">'
-                f'<img loading="lazy" src="{url}" alt="{name}"></a>'
+                f'<img alt="{name}"></a>'
             )
         elif kind == "video":
             media_tiles.append(
                 f'<a class="media-tile is-video" href="{url}" target="_blank" rel="noopener noreferrer" '
                 f'data-kind="video" data-src="{url}" data-name="{name}">'
-                f'<video muted playsinline preload="metadata" disablepictureinpicture src="{url}" aria-label="{name}"></video>'
+                f'<video muted playsinline preload="metadata" disablepictureinpicture aria-label="{name}"></video>'
                 f'<span class="play-badge" aria-hidden="true"></span>'
                 f'<span class="video-meta">视频</span></a>'
             )
@@ -313,9 +314,9 @@ async def media(token: str, resource_id: int, request: Request, v: str | None = 
     inline = mime in INLINE_MEDIA_TYPES
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                "Content-Security-Policy": "sandbox"}
-    if inline and mime.startswith("image/"):
+    if inline:
         if v is not None and v != item.sha256:
-            raise HTTPException(404, "图片版本不存在")
+            raise HTTPException(404, "媒体版本不存在")
         etag = f'"{item.sha256}"'
         headers["ETag"] = etag
         headers["Cache-Control"] = "private, max-age=86400, immutable" if v else "private, no-cache"

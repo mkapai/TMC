@@ -123,7 +123,7 @@ async def test_shared_membership_and_attachment_access(session_factory, tmp_path
         assert cleared.json()["avatar_url"] is None
         assert "<title>News</title>" in (await client.get(url)).text
         image_url = f"{media_url}?v=123"
-        assert f'src="{image_url}"' in page and f'data-src="{image_url}"' in page
+        assert f'href="{image_url}"' in page and f'data-src="{image_url}"' in page
         image = await client.get(image_url)
         assert image.content == b"photo"
         assert image.headers["cache-control"] == "private, max-age=86400, immutable"
@@ -192,10 +192,22 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
         assert '<div class="attachments"><a class="document"' in html_text
         assert "1.5 KB" in html_text
 
-        vid_resp = await client.get(f"{url}/media/{vid_id}")
+        video_url = f"{url}/media/{vid_id}?v=a2"
+        assert f'href="{video_url}"' in html_text and f'data-src="{video_url}"' in html_text
+        vid_resp = await client.get(video_url)
         assert vid_resp.status_code == 200
         assert vid_resp.headers["content-type"].startswith("video/mp4")
         assert vid_resp.headers["content-disposition"].startswith("inline")
+        policy = "private, max-age=86400, immutable"
+        assert vid_resp.headers["cache-control"] == policy
+        partial = await client.get(video_url, headers={"Range": "bytes=0-1"})
+        assert partial.status_code == 206 and partial.content == b"mp"
+        assert partial.headers["cache-control"] == policy
+        cached = await client.get(video_url, headers={"If-None-Match": vid_resp.headers["etag"]})
+        assert cached.status_code == 304 and not cached.content
+        assert (await client.get(f"{url}/media/{vid_id}?v=old")).status_code == 404
+        legacy = await client.get(f"{url}/media/{vid_id}")
+        assert legacy.content == b"mp4" and legacy.headers["cache-control"] == "private, no-cache"
 
         paged_html = (await client.get(url, params={"before": msg_id + 1})).text
         assert "返回最新消息" in paged_html
