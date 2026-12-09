@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
 import re
+import subprocess
 import sys
 from html import unescape
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from imageio_ffmpeg import get_ffmpeg_exe
 from fastapi import FastAPI
 from sqlalchemy import select
 
@@ -163,7 +165,9 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
         img_path = tmp_path / "shot.png"
         img_path.write_bytes(b"png")
         vid_path = tmp_path / "clip.mp4"
-        vid_path.write_bytes(b"mp4")
+        subprocess.run([get_ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=blue:s=64x48:d=1", "-c:v", "mpeg4", str(vid_path)], check=True)
+        video_bytes = vid_path.read_bytes()
         doc_path = tmp_path / "notes.pdf"
         doc_path.write_bytes(b"pdf")
         img = MessageResource(message_id=row.id, public_token="t-img", file_name=img_path.name,
@@ -200,14 +204,21 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
         assert vid_resp.headers["content-disposition"].startswith("inline")
         policy = "private, max-age=86400, immutable"
         assert vid_resp.headers["cache-control"] == policy
+        assert f'data-poster="{video_url}&amp;poster=1"' in html_text
+        poster_url = video_url + "&poster=1"
+        poster = await client.get(poster_url)
+        assert poster.status_code == 200 and poster.headers["content-type"] == "image/jpeg"
+        assert poster.content.startswith(b"\xff\xd8") and float(poster.headers["x-video-duration"]) == 1
+        assert poster.headers["cache-control"] == policy and poster.headers["etag"] != vid_resp.headers["etag"]
+        assert (await client.get(poster_url, headers={"If-None-Match": poster.headers["etag"]})).status_code == 304
         partial = await client.get(video_url, headers={"Range": "bytes=0-1"})
-        assert partial.status_code == 206 and partial.content == b"mp"
+        assert partial.status_code == 206 and partial.content == video_bytes[:2]
         assert partial.headers["cache-control"] == policy
         cached = await client.get(video_url, headers={"If-None-Match": vid_resp.headers["etag"]})
         assert cached.status_code == 304 and not cached.content
         assert (await client.get(f"{url}/media/{vid_id}?v=old")).status_code == 404
         legacy = await client.get(f"{url}/media/{vid_id}")
-        assert legacy.content == b"mp4" and legacy.headers["cache-control"] == "private, no-cache"
+        assert legacy.content == video_bytes and legacy.headers["cache-control"] == "private, no-cache"
 
         paged_html = (await client.get(url, params={"before": msg_id + 1})).text
         assert "返回最新消息" in paged_html

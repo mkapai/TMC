@@ -23,12 +23,11 @@ section > strong { display: block; font-size: 14px; margin-bottom: 3px }
 .album.n1 { display: block }
 .album .media-tile { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; background: #0f172a; text-decoration: none }
 .album.n1 .media-tile { display: flex; align-items: center; justify-content: center; max-height: 480px }
-.album.n1 img, .album.n1 video { display: block; width: 100%; height: auto; aspect-ratio: auto 16 / 9; max-height: 480px; object-fit: contain; background: #0f172a }
-.album:not(.n1) img, .album:not(.n1) video { display: block; width: 100%; height: 100%; object-fit: cover; background: #0f172a; transition: transform .22s ease }
+.album.n1 img { display: block; width: 100%; height: auto; aspect-ratio: auto 16 / 9; max-height: 480px; object-fit: contain; background: #0f172a }
+.album:not(.n1) img { display: block; width: 100%; height: 100%; object-fit: cover; background: #0f172a; transition: transform .22s ease }
 .album:not(.n1) .media-tile.is-image:hover img { transform: scale(1.03) }
 .album .media-tile.is-image { cursor: zoom-in }
 .album .media-tile.is-video { cursor: pointer }
-.album .media-tile.is-video video { pointer-events: none }
 .album.n2 { grid-auto-rows: 230px }
 .album.n2 > * { grid-column: span 6 }
 .album.n3 { grid-auto-rows: 165px }
@@ -238,32 +237,37 @@ main nav a { color: inherit }
     if (pending.length && !frame) frame = requestAnimationFrame(loadNearestPreviews);
   }
 
-  function startPreview(tile, visible) {
-    var video = tile.dataset.kind === 'video';
-    var media = tile.querySelector(video ? 'video' : 'img');
-    var ready = video ? 'loadeddata' : 'load';
-    // Some mobile browsers defer media events. Keep the rest of the queue moving.
+  async function startPreview(tile, visible) {
+    var media = tile.querySelector('img');
+    var objectUrl;
+    activePreviews++;
+    // A slow request should not block other tiles indefinitely.
     var timeout = setTimeout(finish, 10000);
     function finish() {
+      if (!timeout) return;
       clearTimeout(timeout);
-      media.removeEventListener(ready, finish);
-      media.removeEventListener('error', finish);
+      timeout = 0;
       activePreviews--;
       schedulePreviews();
     }
-    activePreviews++;
-    media.addEventListener(ready, finish);
-    media.addEventListener('error', finish);
-    if (video) {
-      media.addEventListener('loadedmetadata', function () {
-        var label = formatDuration(media.duration);
-        if (label) tile.querySelector('.video-meta').textContent = label;
-      }, { once: true });
-      // Ask for a frame near the start, including on browsers that only preload metadata.
-      media.src = tile.href + '#t=0.001';
-    } else {
+    try {
       media.fetchPriority = visible ? 'high' : 'low';
-      media.src = tile.href;
+      if (media.dataset.poster) {
+        var response = await fetch(media.dataset.poster, { priority: media.fetchPriority });
+        if (!response.ok) return;
+        var label = formatDuration(Number(response.headers.get('X-Video-Duration')));
+        if (label) tile.querySelector('.video-meta').textContent = label;
+        objectUrl = URL.createObjectURL(await response.blob());
+        media.src = objectUrl;
+      } else {
+        media.src = tile.href;
+      }
+      await media.decode();
+    } catch {
+      // The tile still opens the original if the preview is unavailable.
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      finish();
     }
   }
 

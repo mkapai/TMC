@@ -1,11 +1,16 @@
 """Private category management and read-only shared channel previews."""
+import asyncio
 import mimetypes
 import re
 import secrets
+import subprocess
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from string import Template
 from typing import Literal
+
+from imageio_ffmpeg import get_ffmpeg_exe
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -29,6 +34,7 @@ router = APIRouter()
 public = APIRouter()
 template = Template((Path(__file__).with_name("category_preview.html")).read_text(encoding="utf8"))
 PREVIEW_PAGE_SIZE = 20
+poster_slots = asyncio.Semaphore(2)
 
 
 class CategorySettings(BaseModel):
@@ -220,7 +226,7 @@ def render_post(msg, category_name, avatar, base):
             media_tiles.append(
                 f'<a class="media-tile is-video" href="{url}" target="_blank" rel="noopener noreferrer" '
                 f'data-kind="video" data-src="{url}" data-name="{name}">'
-                f'<video muted playsinline preload="metadata" disablepictureinpicture aria-label="{name}"></video>'
+                f'<img data-poster="{url}&amp;poster=1" alt="{name}">'
                 f'<span class="play-badge" aria-hidden="true"></span>'
                 f'<span class="video-meta">视频</span></a>'
             )
@@ -299,8 +305,29 @@ async def preview(token: str, before: int | None = Query(None, gt=0), page: int 
     return HTMLResponse(content, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
+@lru_cache(maxsize=128)
+def render_video_poster(path: Path, version: str) -> tuple[bytes, str]:
+    # Include the content version in the cache key even if the path stays the same.
+    result = subprocess.run([
+        get_ffmpeg_exe(), "-nostdin", "-hide_banner", "-protocol_whitelist", "file,pipe",
+        "-format_whitelist", "mov,matroska,webm,ogg,avi,mpeg,mpegts,asf,flv",
+        "-threads", "1", "-i", str(path), "-map", "0:V:0", "-frames:v", "1",
+        "-vf", "scale=640:480:force_original_aspect_ratio=decrease", "-threads", "1",
+        "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1",
+    ], capture_output=True, timeout=15, check=True)
+    if not result.stdout:
+        raise ValueError("视频没有可用的预览帧")
+    duration = re.search(rb"Duration:\s*(\d+):(\d+):([\d.]+)", result.stderr)
+    seconds = ""
+    if duration:
+        hours, minutes, secs = duration.groups()
+        seconds = str(int(hours) * 3600 + int(minutes) * 60 + float(secs))
+    return result.stdout, seconds
+
+
 @public.get("/{token}/media/{resource_id}")
 async def media(token: str, resource_id: int, request: Request, v: str | None = None,
+                poster: bool = False,
                 db: AsyncSession = Depends(get_db)):
     category = await shared_category(token, db)
     item = await db.scalar(select(MessageResource).join(QueuedMessage)
@@ -312,17 +339,28 @@ async def media(token: str, resource_id: int, request: Request, v: str | None = 
         raise HTTPException(404, "附件不存在")
     mime = _resolved_mime(item)
     inline = mime in INLINE_MEDIA_TYPES
+    if poster and not mime.startswith("video/"):
+        raise HTTPException(404, "视频预览不存在")
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                "Content-Security-Policy": "sandbox"}
-    if inline:
+    if inline or poster:
         if v is not None and v != item.sha256:
             raise HTTPException(404, "媒体版本不存在")
-        etag = f'"{item.sha256}"'
+        etag = f'"poster-1-{item.sha256}"' if poster else f'"{item.sha256}"'
         headers["ETag"] = etag
         headers["Cache-Control"] = "private, max-age=86400, immutable" if v else "private, no-cache"
         validators = request.headers.get("if-none-match", "").split(",")
         if any(tag.strip().removeprefix("W/") in (etag, "*") for tag in validators):
             return Response(status_code=304, headers=headers)
+    if poster:
+        try:
+            async with poster_slots:
+                jpeg, duration = await asyncio.to_thread(render_video_poster, path, item.sha256)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            raise HTTPException(422, "无法生成视频预览")
+        if duration:
+            headers["X-Video-Duration"] = duration
+        return Response(jpeg, media_type="image/jpeg", headers=headers)
     return FileResponse(path, media_type=mime, filename=item.file_name,
                         content_disposition_type="inline" if inline else "attachment",
                         headers=headers)

@@ -23,6 +23,7 @@ pytz==2024.2
 python-dateutil==2.9.0.post0
 
 # 其他工具
+imageio-ffmpeg==0.6.0
 cryptography==43.0.3
 
 # 认证
