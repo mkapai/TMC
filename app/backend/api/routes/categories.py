@@ -34,6 +34,7 @@ router = APIRouter()
 public = APIRouter()
 template = Template((Path(__file__).with_name("category_preview.html")).read_text(encoding="utf8"))
 PREVIEW_PAGE_SIZE = 20
+VIDEO_PART_BYTES = 1024 * 1024
 poster_slots = asyncio.Semaphore(2)
 
 
@@ -257,6 +258,12 @@ async def shared_category(token, db):
     return category
 
 
+@public.get("/video-worker.js")
+async def video_worker():
+    return FileResponse(Path(__file__).with_name("category_video_worker.js"),
+                        media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @public.get("/{token}", response_class=HTMLResponse)
 async def preview(token: str, before: int | None = Query(None, gt=0), page: int = Query(1, ge=1),
                   snapshot: int | None = Query(None, gt=0), db: AsyncSession = Depends(get_db)):
@@ -327,7 +334,7 @@ def render_video_poster(path: Path, version: str) -> tuple[bytes, str]:
 
 @public.get("/{token}/media/{resource_id}")
 async def media(token: str, resource_id: int, request: Request, v: str | None = None,
-                poster: bool = False,
+                poster: bool = False, part: int | None = Query(None, ge=0),
                 db: AsyncSession = Depends(get_db)):
     category = await shared_category(token, db)
     item = await db.scalar(select(MessageResource).join(QueuedMessage)
@@ -341,17 +348,35 @@ async def media(token: str, resource_id: int, request: Request, v: str | None = 
     inline = mime in INLINE_MEDIA_TYPES
     if poster and not mime.startswith("video/"):
         raise HTTPException(404, "视频预览不存在")
+    if part is not None and (poster or not inline or not mime.startswith("video/") or not v):
+        raise HTTPException(404, "视频分片不存在")
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                "Content-Security-Policy": "sandbox"}
     if inline or poster:
         if v is not None and v != item.sha256:
             raise HTTPException(404, "媒体版本不存在")
         etag = f'"poster-1-{item.sha256}"' if poster else f'"{item.sha256}"'
+        if part is not None:
+            etag = f'"part1-{item.sha256}-{part}"'
         headers["ETag"] = etag
         headers["Cache-Control"] = "private, max-age=86400, immutable" if v else "private, no-cache"
         validators = request.headers.get("if-none-match", "").split(",")
         if any(tag.strip().removeprefix("W/") in (etag, "*") for tag in validators):
             return Response(status_code=304, headers=headers)
+    if part is not None:
+        # A complete 200 response for each part can use the normal private HTTP cache.
+        size = path.stat().st_size
+        offset = part * VIDEO_PART_BYTES
+        if offset >= size:
+            raise HTTPException(416, "视频分片超出范围")
+
+        def read_part():
+            with path.open("rb") as source:
+                source.seek(offset)
+                return source.read(VIDEO_PART_BYTES)
+
+        headers["X-Video-Size"] = str(size)
+        return Response(await asyncio.to_thread(read_part), media_type=mime, headers=headers)
     if poster:
         try:
             async with poster_slots:

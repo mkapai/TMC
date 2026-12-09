@@ -75,6 +75,8 @@ main nav a { color: inherit }
 .lightbox-close:hover { background: rgba(255, 255, 255, 0.2) }
 .lightbox-stage { position: relative; flex: 1 1 auto; min-height: 220px; max-height: calc(88vh - 54px); display: flex; align-items: center; justify-content: center; padding: 12px; background: #020617 }
 .lightbox-media { max-width: 100%; max-height: calc(88vh - 78px); width: auto; height: auto; object-fit: contain; display: block; border-radius: 6px }
+.lightbox-stage:has(video) { min-height: 0 }
+video.lightbox-media { --video-height: calc(88vh - 78px); width: min(100%, calc(var(--video-height) * var(--ratio))); aspect-ratio: var(--ratio) }
 .lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(15, 23, 42, 0.72); color: #fff; font-size: 22px; line-height: 1; cursor: pointer; display: grid; place-items: center; border: 1px solid rgba(255, 255, 255, 0.2) }
 .lightbox-nav:hover { background: rgba(36, 132, 174, 0.9) }
 .lightbox-nav.prev { left: 12px }
@@ -95,6 +97,7 @@ main nav a { color: inherit }
   .lightbox-dialog { width: 96vw; max-height: 90vh }
   .lightbox-stage { max-height: calc(90vh - 54px); padding: 8px }
   .lightbox-media { max-height: calc(90vh - 70px) }
+  video.lightbox-media { --video-height: calc(90vh - 70px) }
 }
 </style></head>
 <body><header><a class="bar" href="$base">$avatar$name</a></header>
@@ -125,6 +128,16 @@ main nav a { color: inherit }
   var closeBtn = document.getElementById('lb-close');
   var items = [];
   var current = 0;
+  var workerReady;
+  if ('serviceWorker' in navigator && document.querySelector('.is-video')) {
+    workerReady = navigator.serviceWorker.register('/public/categories/video-worker.js')
+      .then(function () {
+        if (navigator.serviceWorker.controller) return;
+        return new Promise(function (resolve) {
+          navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+        });
+      }).catch(function () {});
+  }
 
   function clearStageMedia() {
     var active = stage.querySelector('.lightbox-media');
@@ -150,7 +163,24 @@ main nav a { color: inherit }
       el.setAttribute('playsinline', '');
       el.setAttribute('webkit-playsinline', '');
       el.autoplay = true;
-      el.src = item.src;
+      var preview = item.preview;
+      var bounds = preview.getBoundingClientRect();
+      var ratio = preview.naturalWidth / preview.naturalHeight || bounds.width / bounds.height || 16 / 9;
+      el.style.setProperty('--ratio', ratio);
+      el.poster = preview.dataset.poster;
+      el.addEventListener('loadedmetadata', function () {
+        if (el.videoHeight) el.style.setProperty('--ratio', el.videoWidth / el.videoHeight);
+      }, { once: true });
+      function playbackUrl() {
+        return workerReady && navigator.serviceWorker.controller ? item.src + '&play=1' : item.src;
+      }
+      if (workerReady && !navigator.serviceWorker.controller) {
+        Promise.race([workerReady, new Promise(function (resolve) { setTimeout(resolve, 1500); })]).then(function () {
+          if (el.isConnected) el.src = playbackUrl();
+        });
+      } else {
+        el.src = playbackUrl();
+      }
       el.setAttribute('aria-label', item.name || '视频预览');
     } else {
       el = document.createElement('img');
@@ -201,6 +231,7 @@ main nav a { color: inherit }
       return {
         kind: node.getAttribute('data-kind') || 'image',
         src: node.getAttribute('data-src') || node.getAttribute('href') || '',
+        preview: node.querySelector('img'),
         name: node.getAttribute('data-name') || ''
       };
     });

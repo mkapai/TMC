@@ -204,6 +204,15 @@ async def test_public_preview_lightbox_mixed_media_and_pagination(session_factor
         assert vid_resp.headers["content-disposition"].startswith("inline")
         policy = "private, max-age=86400, immutable"
         assert vid_resp.headers["cache-control"] == policy
+        monkeypatch.setattr(categories, "VIDEO_PART_BYTES", len(video_bytes) - 2)
+        for index, expected in enumerate([video_bytes[:-2], video_bytes[-2:]]):
+            part_url = f"{video_url}&part={index}"
+            part = await client.get(part_url)
+            assert part.status_code == 200 and part.content == expected
+            assert part.headers["x-video-size"] == str(len(video_bytes))
+            assert part.headers["cache-control"] == policy
+            assert (await client.get(part_url, headers={"If-None-Match": part.headers["etag"]})).status_code == 304
+        assert (await client.get(video_url + "&part=2")).status_code == 416
         assert f'data-poster="{video_url}&amp;poster=1"' in html_text
         poster_url = video_url + "&poster=1"
         poster = await client.get(poster_url)
