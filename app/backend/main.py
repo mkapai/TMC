@@ -208,7 +208,8 @@ app.include_router(dashboard.router, prefix="/api/dashboard", tags=["仪表板"]
 app.include_router(messages.router, prefix="/api/messages", tags=["消息列表"])
 app.include_router(delivery_targets.router, prefix="/api/delivery-targets", tags=["发送目标"])
 app.include_router(categories.router, prefix="/api/categories", tags=["消息分类"])
-app.include_router(categories.public, prefix="/public/categories", tags=["分类预览"])
+app.include_router(categories.public, prefix=categories.SHARE_PREFIX, tags=["分类预览"])
+app.include_router(categories.public, prefix="/public/categories", include_in_schema=False)
 app.include_router(public_resources.router, prefix="/public/resources", tags=["公开资源"])
 
 

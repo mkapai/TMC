@@ -15,7 +15,7 @@ from imageio_ffmpeg import get_ffmpeg_exe
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -26,12 +26,13 @@ from telethon.tl.types import MessageEntityTextUrl
 
 from config import Config
 from database import get_db
-from models import MessageCategory, MessageResource, QueuedMessage, message_category_members, rule_default_categories
+from models import CategoryShare, MessageCategory, MessageResource, QueuedMessage, message_category_members, rule_default_categories
 from services.business_services import resolve_categories
 from services.resource_cache_service import get_resource_cache, image_content_key
 
 router = APIRouter()
 public = APIRouter()
+SHARE_PREFIX = "/s"
 template = Template((Path(__file__).with_name("category_preview.html")).read_text(encoding="utf8"))
 PREVIEW_PAGE_SIZE = 20
 VIDEO_PART_BYTES = 1024 * 1024
@@ -45,6 +46,11 @@ class CategorySettings(BaseModel):
     avatar_url: HttpUrl | None = None
 
 
+class ShareSettings(BaseModel):
+    digits: Literal[6, 7, 8] | None = None
+    code: str | None = Field(default=None, pattern=r"^[0-9]{6,8}$")
+
+
 class Membership(BaseModel):
     category_ids: list[int]
 
@@ -54,8 +60,18 @@ class BulkMembership(Membership):
     mode: Literal["add", "remove", "replace"] = "replace"
 
 
+def random_share_code(digits: int | None = None) -> str:
+    digits = digits or 6 + secrets.randbelow(3)
+    start = 10 ** (digits - 1)
+    return str(start + secrets.randbelow(9 * start))
+
+
+def share_path(category: MessageCategory) -> str:
+    return f"{SHARE_PREFIX}/{category.share.code}"
+
+
 def serialize(category):
-    path = f"/public/categories/{category.share_token}" if category.share_token else None
+    path = share_path(category) if category.share else None
     return {"id": category.id, "name": category.name, "display_name": category.display_name,
             "avatar_url": category.avatar_url,
             "url": f"{Config.PUBLIC_BASE_URL or ''}{path}" if path else None}
@@ -82,7 +98,7 @@ async def save_category(category: MessageCategory, payload: CategorySettings, db
 
 @router.post("")
 async def create_category(payload: CategorySettings, db: AsyncSession = Depends(get_db)):
-    return await save_category(MessageCategory(), payload, db)
+    return await save_category(MessageCategory(share=None), payload, db)
 
 
 @router.put("/{category_id}")
@@ -121,14 +137,26 @@ async def assign_bulk(payload: BulkMembership, db: AsyncSession = Depends(get_db
 
 
 @router.post("/{category_id}/share")
-async def share(category_id: int, db: AsyncSession = Depends(get_db)):
-    category = await db.get(MessageCategory, category_id)
-    if not category:
-        raise HTTPException(404, "分类不存在")
-    if not category.share_token:
-        category.share_token = secrets.token_urlsafe(32)
-        await db.commit()
-    return serialize(category)
+async def share(category_id: int, payload: ShareSettings | None = None, db: AsyncSession = Depends(get_db)):
+    settings = payload or ShareSettings()
+    if settings.code and settings.digits:
+        raise HTTPException(422, "请在指定随机位数和自定义号码中选择一种方式")
+    for _ in range(5):
+        category = await db.get(MessageCategory, category_id)
+        if not category:
+            raise HTTPException(404, "分类不存在")
+        if category.share:
+            return serialize(category)
+        category.share = CategoryShare(code=settings.code or random_share_code(settings.digits))
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            if settings.code:
+                raise HTTPException(409, "该号码已使用，请更换号码") from exc
+            continue
+        return serialize(category)
+    raise HTTPException(503, "生成外链失败，请重试")
 
 
 @router.delete("/{category_id}/share")
@@ -136,6 +164,7 @@ async def unshare(category_id: int, db: AsyncSession = Depends(get_db)):
     category = await db.get(MessageCategory, category_id)
     if not category:
         raise HTTPException(404, "分类不存在")
+    category.share = None
     category.share_token = None
     await db.commit()
     return {"success": True}
@@ -143,6 +172,7 @@ async def unshare(category_id: int, db: AsyncSession = Depends(get_db)):
 
 @router.delete("/{category_id}")
 async def remove(category_id: int, db: AsyncSession = Depends(get_db)):
+    await db.execute(update(CategoryShare).where(CategoryShare.category_id == category_id).values(category_id=None))
     await db.execute(delete(rule_default_categories).where(rule_default_categories.c.category_id == category_id))
     await db.execute(delete(message_category_members).where(message_category_members.c.category_id == category_id))
     await db.execute(delete(MessageCategory).where(MessageCategory.id == category_id))
@@ -252,8 +282,11 @@ def render_post(msg, category_name, avatar, base):
 
 
 async def shared_category(token, db):
-    category = await db.scalar(select(MessageCategory).where(MessageCategory.share_token == token))
-    if not category:
+    if re.fullmatch(r"[0-9]{6,10}", token):
+        category = await db.scalar(select(MessageCategory).join(CategoryShare).where(CategoryShare.code == token))
+    else:
+        category = await db.scalar(select(MessageCategory).where(MessageCategory.share_token == token))
+    if not category or not category.share:
         raise HTTPException(404, "外链不存在或已关闭")
     return category
 
@@ -286,7 +319,7 @@ async def preview(token: str, before: int | None = Query(None, gt=0), page: int 
     rows = list(await db.scalars(query.options(selectinload(QueuedMessage.resources))
                                  .order_by(message_time.desc(), QueuedMessage.id.desc()).offset((page - 1) * PREVIEW_PAGE_SIZE)
                                  .limit(PREVIEW_PAGE_SIZE)))
-    base = f"/public/categories/{category.share_token}"
+    base = share_path(category)
     # Keep the current window stable if new messages arrive while paging.
     page_url = f"{base}?snapshot={snapshot or max_id}&amp;" if max_id else f"{base}?"
     if before:

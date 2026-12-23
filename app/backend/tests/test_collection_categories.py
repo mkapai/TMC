@@ -17,7 +17,7 @@ from api.routes import categories, messages
 from config import Config
 from database import get_db
 from filters import KeywordFilter, RegexReplacer
-from models import Keyword, MessageCategory, MessageResource, QueuedMessage, ReplaceRule
+from models import CategoryShare, Keyword, MessageCategory, MessageResource, QueuedMessage, ReplaceRule
 from services import resource_cache_service
 from services.business_services import ForwardRuleService
 from services.message_queue_service import MessageQueueError, MessageQueueService
@@ -71,10 +71,72 @@ async def test_rule_defaults_and_bulk_membership(session_factory):
 
 
 @pytest.mark.asyncio
+async def test_existing_share_has_short_url_and_revokes_both_links(session_factory, monkeypatch):
+    app = FastAPI()
+    app.include_router(categories.router, prefix="/api/categories")
+    app.include_router(categories.public, prefix=categories.SHARE_PREFIX)
+    app.include_router(categories.public, prefix="/public/categories")
+    monkeypatch.setattr(Config, "PUBLIC_BASE_URL", "https://test")
+    token = "ab_CD-0123456789" + "x" * 27
+    async with session_factory() as db:
+        category = MessageCategory(name="News", share_token=token, share=CategoryShare(code="58321074"))
+        db.add(category)
+        await db.commit()
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as client:
+        share = f"/api/categories/{category.id}/share"
+        legacy = f"/public/categories/{token}"
+        url = (await client.get("/api/categories")).json()[0]["url"]
+        assert url == "https://test/s/58321074"
+        assert (await client.post(share)).json()["url"] == url
+        assert (await client.get(legacy)).status_code == 200
+        assert (await client.get(url)).status_code == 200
+        assert (await client.get("/s/1")).status_code == 404
+        assert (await client.get("/s/video-worker.js")).status_code == 200
+        await client.delete(share)
+        codes = iter(["58321074", "7380215", "7380215", "974028"])
+        monkeypatch.setattr(categories, "random_share_code", lambda digits: next(codes))
+        renewed = (await client.post(share)).json()["url"]
+        assert renewed == "https://test/s/7380215"
+        assert (await client.get(renewed)).status_code == 200
+        assert (await client.get(legacy)).status_code == 404
+        assert (await client.get(url)).status_code == 404
+        await client.delete(f"/api/categories/{category.id}")
+        new_id = (await client.post("/api/categories", json={"name": "New"})).json()["id"]
+        assert (await client.post(f"/api/categories/{new_id}/share")).json()["url"] == "https://test/s/974028"
+        assert (await client.get(renewed)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_share_code_options(session_factory, monkeypatch):
+    app = FastAPI()
+    app.include_router(categories.router, prefix="/api/categories")
+    app.include_router(categories.public, prefix=categories.SHARE_PREFIX)
+    monkeypatch.setattr(Config, "PUBLIC_BASE_URL", "")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        category = (await client.post("/api/categories", json={"name": "News"})).json()
+        share = f"/api/categories/{category['id']}/share"
+        for digits in (6, 7, 8):
+            url = (await client.post(share, json={"digits": digits})).json()["url"]
+            assert re.fullmatch(r"/s/[1-9][0-9]{%d}" % (digits - 1), url)
+            assert (await client.get(url)).status_code == 200
+            await client.delete(share)
+        for invalid in ({"digits": 5}, {"digits": 9}, {"code": "12345"}, {"code": "123456789"},
+                        {"code": "12345x"}, {"digits": 6, "code": "012345"}):
+            assert (await client.post(share, json=invalid)).status_code == 422
+        custom = {"code": "012345"}
+        assert (await client.post(share, json=custom)).json()["url"] == "/s/012345"
+        assert (await client.get("/s/012345")).status_code == 200
+        await client.delete(share)
+        assert (await client.post(share, json=custom)).status_code == 409
+        assert (await client.get("/s/012345")).status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_shared_membership_and_attachment_access(session_factory, tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(categories.router, prefix="/api/categories")
-    app.include_router(categories.public, prefix="/public/categories")
+    app.include_router(categories.public, prefix=categories.SHARE_PREFIX)
     app.include_router(messages.router, prefix="/api/messages")
 
     async def session():
@@ -110,6 +172,7 @@ async def test_shared_membership_and_attachment_access(session_factory, tmp_path
         assert len(result["messages"][0]["categories"]) == 2
         share = f"/api/categories/{first['id']}/share"
         url = (await client.post(share)).json()["url"]
+        assert re.fullmatch(r"/s/[1-9][0-9]{5,7}", url)
         media_url = f"{url}/media/{resource_id}"
         page = (await client.get(url)).text
         assert "&lt;script&gt;" in page and "<strong>Hello</strong>" in page and media_url in page
@@ -146,7 +209,7 @@ async def test_shared_membership_and_attachment_access(session_factory, tmp_path
 async def test_public_preview_lightbox_mixed_media_and_pagination(session_factory, tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(categories.router, prefix="/api/categories")
-    app.include_router(categories.public, prefix="/public/categories")
+    app.include_router(categories.public, prefix=categories.SHARE_PREFIX)
 
     async def session():
         async with session_factory() as db:
@@ -239,7 +302,7 @@ async def test_edit_message_time_reorders_public_preview(session_factory):
     app.include_router(messages.router, prefix="/messages")
     app.include_router(categories.public, prefix="/public/categories")
     async with session_factory() as db:
-        category = MessageCategory(name="News", share_token="edit-time")
+        category = MessageCategory(name="News", share_token="edit-time", share=CategoryShare(code="38405726"))
         rows = [QueuedMessage(rule_name="rule", client_id="c", source_chat_id="1", source_message_id=i,
                               source_created_at=datetime(2026, 1, i), categories=[category],
                               status="pending_review") for i in (1, 2)]
@@ -262,9 +325,10 @@ async def test_edit_message_time_reorders_public_preview(session_factory):
 @pytest.mark.asyncio
 async def test_public_pages_show_twenty_distinct_messages(session_factory):
     app = FastAPI()
+    app.include_router(categories.public, prefix=categories.SHARE_PREFIX)
     app.include_router(categories.public, prefix="/public/categories")
     async with session_factory() as db:
-        category = MessageCategory(name="Public", share_token="paged")
+        category = MessageCategory(name="Public", share_token="paged", share=CategoryShare(code="692305871"))
         rows = [QueuedMessage(rule_name="rule", client_id="c", source_chat_id="1", source_message_id=i,
                               status="pending_review", categories=[category]) for i in range(41)]
         start = datetime(2026, 1, 1)

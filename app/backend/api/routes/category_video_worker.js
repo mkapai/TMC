@@ -7,7 +7,7 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method === 'GET' && request.destination === 'video' && url.origin === self.location.origin &&
-      /^\/public\/categories\/[^/]+\/media\/\d+$/.test(url.pathname) &&
+      /^\/(?:s|public\/categories)\/[^/]+\/media\/\d+$/.test(url.pathname) &&
       url.searchParams.has('v') && url.searchParams.get('play') === '1') {
     event.respondWith(playVideo(request, url));
   }

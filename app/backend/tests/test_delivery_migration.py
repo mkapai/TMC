@@ -9,7 +9,7 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 LEGACY_REVISION = "20251021_add_notification_types_to_rules"
 PIPELINE_REVISION = "20260815_message_delivery_pipeline"
-HEAD_REVISION = "20261207_collection_resources"
+HEAD_REVISION = "20261223_category_shares"
 
 
 def _run_alembic(database: Path, revision: str) -> None:
@@ -25,6 +25,22 @@ def _run_alembic(database: Path, revision: str) -> None:
         encoding="utf-8",
         errors="replace",
     )
+
+
+def test_active_categories_receive_random_numeric_links(tmp_path):
+    database = tmp_path / "shares.db"
+    _run_alembic(database, "20261207_collection_resources")
+    with sqlite3.connect(database) as connection:
+        connection.executemany("INSERT INTO message_categories (name, share_token) VALUES (?, ?)",
+                               [("a", "old-a"), ("b", None), ("c", "old-c")])
+    _run_alembic(database, "head")
+    with sqlite3.connect(database) as connection:
+        rows = connection.execute(
+            "SELECT s.code, c.share_token FROM category_shares s "
+            "JOIN message_categories c ON c.id = s.category_id ORDER BY c.id"
+        ).fetchall()
+        assert [token for _, token in rows] == ["old-a", "old-c"]
+        assert all(code.isdigit() and 6 <= len(code) <= 8 and code[0] != "0" for code, _ in rows)
 
 
 def test_legacy_rule_becomes_collection_rule_with_reusable_telegram_target(tmp_path):

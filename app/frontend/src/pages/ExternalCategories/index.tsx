@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Alert, Avatar, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Typography, message,
+  Alert, Avatar, Button, Form, Input, Modal, Popconfirm, Radio, Space, Table, Tag, Typography, message,
 } from 'antd';
 import { CopyOutlined, LinkOutlined } from '@ant-design/icons';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -29,6 +29,10 @@ const copyText = async (text: string) => {
 
 export default function ExternalCategoriesPage() {
   const [editor, setEditor] = useState<Category | 'new' | null>(null);
+  const [shareTarget, setShareTarget] = useState<Category | null>(null);
+  const [shareMode, setShareMode] = useState<'random' | 6 | 7 | 8 | 'custom'>('random');
+  const [shareCode, setShareCode] = useState('');
+  const invalidCode = shareMode === 'custom' && !/^[0-9]{6,8}$/.test(shareCode);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const [form] = Form.useForm<Settings>();
   const watchedName = Form.useWatch('name', form);
@@ -73,6 +77,17 @@ export default function ExternalCategoriesPage() {
       },
       { onSuccess: () => setEditor(null) },
     );
+  };
+
+  const generateLink = () => {
+    if (!shareTarget || invalidCode) return;
+    const payload = shareMode === 'custom' ? { code: shareCode }
+      : shareMode === 'random' ? {} : { digits: shareMode };
+    action.mutate({
+      key: `share-${shareTarget.id}`,
+      run: () => api.post(base + '/' + shareTarget.id + '/share', payload),
+      successText: '外链已生成',
+    }, { onSuccess: () => setShareTarget(null) });
   };
 
   const handleCopyLink = async (url: string) => {
@@ -165,13 +180,11 @@ export default function ExternalCategoriesPage() {
                     type="primary"
                     ghost
                     loading={pendingKey === `share-${item.id}`}
-                    onClick={() =>
-                      action.mutate({
-                        key: `share-${item.id}`,
-                        run: () => api.post(base + '/' + item.id + '/share'),
-                        successText: '外链已生成',
-                      })
-                    }
+                    onClick={() => {
+                      setShareMode('random');
+                      setShareCode('');
+                      setShareTarget(item);
+                    }}
                   >
                     生成外链
                   </Button>
@@ -195,6 +208,45 @@ export default function ExternalCategoriesPage() {
           },
         ]}
       />
+      <Modal
+        open={!!shareTarget}
+        title={`为「${shareTarget?.name ?? ''}」生成外链`}
+        okText="生成外链"
+        cancelText="取消"
+        okButtonProps={{ disabled: invalidCode }}
+        confirmLoading={pendingKey === `share-${shareTarget?.id}`}
+        onOk={generateLink}
+        onCancel={() => setShareTarget(null)}
+      >
+        <Radio.Group
+          value={shareMode}
+          onChange={(event) => setShareMode(event.target.value)}
+          optionType="button"
+          options={[
+            { label: '随机 6～8 位', value: 'random' },
+            { label: '6 位', value: 6 },
+            { label: '7 位', value: 7 },
+            { label: '8 位', value: 8 },
+            { label: '自定义', value: 'custom' },
+          ]}
+        />
+        {shareMode === 'custom' && (
+          <Form.Item
+            style={{ marginTop: 16 }}
+            validateStatus={shareCode && invalidCode ? 'error' : undefined}
+            help="请输入 6～8 位数字，已使用过的号码不能重复使用。"
+          >
+            <Input
+              addonBefore="/s/"
+              aria-label="自定义外链号码"
+              inputMode="numeric"
+              value={shareCode}
+              onChange={(event) => setShareCode(event.target.value)}
+              onPressEnter={generateLink}
+            />
+          </Form.Item>
+        )}
+      </Modal>
       <Modal
         open={editor !== null}
         forceRender

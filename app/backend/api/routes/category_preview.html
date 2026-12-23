@@ -130,7 +130,7 @@ video.lightbox-media { --video-height: calc(88vh - 78px); width: min(100%, calc(
   var current = 0;
   var workerReady;
   if ('serviceWorker' in navigator && document.querySelector('.is-video')) {
-    workerReady = navigator.serviceWorker.register('/public/categories/video-worker.js')
+    workerReady = navigator.serviceWorker.register('video-worker.js')
       .then(function () {
         if (navigator.serviceWorker.controller) return;
         return new Promise(function (resolve) {

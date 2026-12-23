@@ -378,6 +378,14 @@ class MessageCategory(Base):
     display_name = Column(String(100))
     avatar_url = Column(String(2048))
     share_token = Column(String(64), unique=True, nullable=True)
+    share = relationship("CategoryShare", uselist=False, lazy="joined")
+
+
+class CategoryShare(Base):
+    __tablename__ = "category_shares"
+    # Keep revoked codes reserved after unlinking their category.
+    code = Column(String(10), primary_key=True)
+    category_id = Column(Integer, ForeignKey("message_categories.id", ondelete="SET NULL"), unique=True)
 
 
 class QueuedMessage(Base):
